@@ -32,6 +32,8 @@ function icon() {
   play.setAttribute('aria-label',audio.paused?'Play briefing':'Pause briefing');
 }
 function reset() {
+  clearChat();
+  briefingPending = false;
   version++;
   controller?.abort();
   controller = new AbortController();
@@ -109,6 +111,7 @@ for (const button of $('languages').children) button.onclick = ()=>{
   lang = button.lang;
   for (const item of $('languages').children) item.setAttribute('aria-pressed',item===button);
   if (result) reset();
+  else clearChat();
 };
 const errors = {setup:'Save your local key and settings, then retry.',auth:'Check your local key.',access:'Check voice access.',balance:'Check remaining credits.',limit:'Rate limited. Retry later.',request:'Check private voice settings.'};
 play.onclick = async ()=>{
@@ -116,7 +119,8 @@ play.onclick = async ()=>{
   const id = version;
   try {
     if (!audio.src) {
-      play.disabled = true;
+      briefingPending = true;
+      controls(busy);
       message('Generating speech…');
       const blob = await (await post('/speak',{kind:result.kind,lang})).blob();
       if (version!==id) return;
@@ -127,7 +131,7 @@ play.onclick = async ()=>{
   } catch (e) {
     if (version===id) message(errors[e.message] || (audio.src?'Press play again to start audio.':'Voice unavailable. Retry or read below.'));
   } finally {
-    if (version===id) play.disabled = false;
+    if (version===id) {briefingPending=false;controls(busy);}
   }
 };
 audio.onplaying = ()=>{icon();message('Playing');};
@@ -144,4 +148,178 @@ fetch('/status').then(r=>r.json()).then(({configured})=>{
   $('status').textContent = configured?'Voice configured':'Voice setup needed';
   $('status').classList.toggle('active',configured);
 }).catch(()=>$('status').textContent='Server offline');
+const prompts = {
+  en:['English','What should I check first?','How do I verify the fix?','What if that looks right?'],
+  mr:['मराठी','आधी काय तपासू?','दुरुस्ती कशी पडताळू?','ते योग्य असेल तर पुढे काय?'],
+  hi:['हिन्दी','पहले क्या जाँचूँ?','सुधार की पुष्टि कैसे करूँ?','अगर सब सही है तो आगे क्या करूँ?']
+};
+const question = $('question'), preview = $('previewAudio');
+let briefingPending=false;
+let chat, previous, recorder, timeout, clip, busy, answerAudio;
+const note = text => $('notice').textContent = text;
+function discard() {
+  preview.pause();
+  if (preview.src) URL.revokeObjectURL(preview.src);
+  preview.removeAttribute('src');
+  preview.load();
+  clip = null;
+  $('review').hidden = true;
+}
+function controls(working=false) {
+  busy = working;
+  const canAsk = result && result.line !== null;
+  const recording = recorder?.state==='recording';
+  $('record').textContent = recording?'■ Stop':'● Record';
+  $('record').setAttribute('aria-pressed',String(recording));
+  $('record').disabled = !canAsk || working || briefingPending || !!clip || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+  $('ask').disabled = !canAsk || working || recording || !!clip || !question.value.trim();
+  question.disabled = !canAsk || working || recording;
+  for (const el of document.querySelectorAll('#review button,#prompts button,.listen'))
+    el.disabled = working || recording || !!clip && !$('review').contains(el);
+  play.disabled = !result || briefingPending || recording || working || !!clip;
+}
+function clearChat() {
+  chat?.abort();
+  chat = new AbortController();
+  clearTimeout(timeout);
+  if (recorder?.state==='recording') recorder.stop();
+  recorder?.stream.getTracks().forEach(t=>t.stop());
+  recorder = null;
+  previous = null;
+  question.value = '';
+  question.lang = lang;
+  question.placeholder = prompts[lang][1];
+  discard();
+  answerAudio?.pause();
+  answerAudio = null;
+  for(const el of $('conversation').querySelectorAll('audio')) URL.revokeObjectURL(el.src);
+  $('conversation').replaceChildren();
+  $('context').textContent = result ? prompts[lang][0]+' · '+(result.line?'First match on line '+result.line:'No match · include the first error to enable chat'):'Analyze a log to start';
+  $('prompts').replaceChildren();
+  if (result?.line) for(const text of prompts[lang].slice(1)){
+    const button = document.createElement('button');
+    button.lang = lang;
+    button.textContent = text;
+    button.onclick = ()=>{question.value=text;controls();question.focus();};
+    $('prompts').append(button);
+  }
+  note('');
+  controls();
+}
+$('clear').onclick = clearChat;
+question.oninput = ()=>controls(busy);
+const tips = {expired:'This conversation expired. Clear chat to start again.',
+  transcript:'Try a shorter, clearer recording or type your question.',
+  answer:'The answer was incomplete. Try a shorter question.'};
+async function task(label, fn) {
+  const signal = chat.signal;
+  controls(true);
+  note(label);
+  try{
+    await fn(signal);
+  }catch(e){
+    if (!signal.aborted) note(tips[e.message] || errors[e.message] || 'Request failed. Retry or use the local transcript.');
+  }finally{
+    if (!signal.aborted) controls();
+  }
+}
+async function send(path,body,signal) {
+  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+  if (!res.ok) throw Error((await res.json()).error);
+  return res;
+}
+function pauseAll(){
+  audio.pause();
+  answerAudio?.pause();
+  preview.pause();
+}
+audio.addEventListener('play',()=>{answerAudio?.pause();preview.pause();});
+preview.onplay=()=>{audio.pause();answerAudio?.pause();};
+function appendReply(q,data) {
+  const card=document.createElement('article');
+  card.lang=lang;
+  const title=document.createElement('div'), reply=document.createElement('p'), listen=document.createElement('button');
+  title.textContent=q;
+  reply.textContent=data.answer;
+  listen.className='listen';
+  listen.textContent='▶ Listen to answer';
+  listen.lang='en';
+  listen.onclick=()=>task('Generating speech…',async signal=>{
+    pauseAll();
+    const blob=await (await send('/listen',{turn:data.turn},signal)).blob();
+    if(signal.aborted)return;
+    const player=document.createElement('audio');
+    player.controls=true;
+    player.src=URL.createObjectURL(blob);
+    player.onplay=()=>{audio.pause();preview.pause();if(answerAudio!==player)answerAudio?.pause();answerAudio=player;};
+    listen.replaceWith(player);
+    note('');
+    try{await player.play();}catch{if(!signal.aborted)note('Press play on the answer.');}
+  });
+  card.append(title,reply,listen);
+  $('conversation').append(card);
+  card.scrollIntoView({block:'nearest'});
+}
+$('ask').onclick=()=>task('Asking Sarvam…',async signal=>{
+  const q=question.value.trim();
+  const data=await (await send('/ask',{kind:result.kind,lang,question:q,previous},signal)).json();
+  if(signal.aborted)return;
+  previous=data.turn;
+  appendReply(q,data);
+  question.value='';
+  note('AI suggestion · Verify against your build. Changing language or logs clears chat.');
+});
+$('record').onclick=async()=>{
+  if(recorder?.state==='recording'){recorder.stop();return;}
+  const signal=chat.signal;
+  pauseAll();
+  controls(true);
+  note('Waiting for microphone permission…');
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    if(signal.aborted){stream.getTracks().forEach(t=>t.stop());return;}
+    const chunks=[];
+    const rec=recorder=new MediaRecorder(stream,{audioBitsPerSecond:64000});
+    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+    rec.onstop=()=>{
+      stream.getTracks().forEach(t=>t.stop());
+      if(signal.aborted)return;
+      clearTimeout(timeout);
+      const blob=new Blob(chunks,{type:rec.mimeType});
+      if(!blob.size || blob.size>2000000){
+        note('Try a shorter recording.');
+      }else{
+        clip=blob;
+        preview.src=URL.createObjectURL(blob);
+        $('review').hidden=false;
+        note('Review locally. Transcription will replace the question field.');
+      }
+      controls();
+    };
+    rec.start();
+    controls();
+    note('Recording locally · stops after 15 seconds');
+    timeout=setTimeout(()=>{if(rec.state==='recording')rec.stop();},15000);
+  }catch{
+    stream?.getTracks().forEach(t=>t.stop());
+    if(!signal.aborted){controls();note('Microphone unavailable. Type a question instead.');}
+  }
+};
+$('discard').onclick=()=>{discard();controls();note('Recording discarded.');};
+$('upload').onclick=()=>task('Transcribing…',async signal=>{
+  preview.pause();
+  const encoded=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(',')[1]);
+    reader.onerror=()=>reject(new Error('transcript'));
+    reader.readAsDataURL(clip);
+  });
+  const data=await (await send('/transcribe',{lang,audio:encoded},signal)).json();
+  if(signal.aborted)return;
+  question.value=data.text;
+  discard();
+  note('Check the transcript, edit it if needed, then press Ask.');
+});
+window.addEventListener('pagehide',clearChat);
 sample();

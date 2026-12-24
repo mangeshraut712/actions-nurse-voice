@@ -7,7 +7,7 @@
 <header><b><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#143e36"/><path d="M5 19h6l4-11 5 20 4-13 2 4h5" fill="none" stroke="#caff90" stroke-linejoin="round" stroke-width="2.5"/></svg>Actions Nurse <em>Voice</em></b><small id="status">Checking setup…</small></header>
 <main>
 <h1>Hear why your build failed<span>.</span></h1>
-<p>Choose a sample or paste a CI log. Listen to the first match and what to check next.</p>
+<p>Choose a sample or paste a CI log. Hear the first match, then ask a follow-up.</p>
 <div class="grid">
 <section class="input">
 <div class="row"><h2>Build log</h2><button id="edit">Paste log</button></div>
@@ -28,5 +28,20 @@
 <audio id="audio"></audio>
 <h3>Transcript</h3><div id="script" aria-live="polite"></div>
 </section></div>
-<footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> Logs stay on this device. Only a prewritten explanation goes to Sarvam when you press play.</footer>
+<section id="coach" aria-labelledby="coachTitle">
+<div class="row"><h2 id="coachTitle">Ask about this failure</h2><button id="clear">Clear chat</button></div>
+<div id="context"></div>
+<div id="conversation" aria-live="polite"></div>
+<div id="prompts"></div>
+<label for="question">Keep names, logs and secrets out of questions.</label>
+<div id="composer">
+<button id="record">● Record</button>
+<textarea id="question" rows="2" maxlength="500" spellcheck="false" autocomplete="off"></textarea>
+<button id="ask">Ask →</button>
+</div>
+<div id="review" hidden><audio id="previewAudio" controls></audio><button id="upload">Transcribe with Sarvam</button><button id="discard">Discard</button></div>
+<div id="notice" role="status"></div>
+<small>Record up to 15 seconds. Review locally before sending audio for transcription. Ask shares your question, the general diagnosis and one previous exchange with Sarvam. Listen sends the answer for speech.</small>
+</section>
+<footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> Logs stay on this device. Briefing playback sends a prewritten explanation to Sarvam. Check AI suggestions before acting.</footer>
 </main></body></html>
