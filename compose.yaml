@@ -1,0 +1,9 @@
+services:
+  voice:
+    build: .
+    ports: ["127.0.0.1:8787:8787"]
+    volumes:
+      - "${HOME}/.config/actions-nurse-voice:/run/voice:ro"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
