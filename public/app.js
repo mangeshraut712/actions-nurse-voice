@@ -1141,7 +1141,7 @@ const PAGER_DIFF = [
   ' requests==2.32.3'
 ].join('\n');
 const DEMO_ORDER = ['saaras','dictate','document-ai','sarvam-105b','token-factory','prism','mayura','bulbul','voice-agents','content-studio','cowork'];
-let demoLang = 'en', demoAbort = null, demoWave = null, demoCtx = null, demoAnalyser = null, demoSource = null, keyedLive = false;
+let demoLang = 'en', demoAbort = null, demoRun = 0, demoWave = null, demoCtx = null, demoAnalyser = null, demoSource = null, keyedLive = false;
 function pipelineNode(id) {
   return document.querySelector('.pipeline-node[data-product="'+id+'"]');
 }
@@ -1300,10 +1300,23 @@ function showPagerSample() {
   $('log').hidden = false;
   $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
 }
-function seedPagerAnalysis() {
-  if (result && currentLog === PAGER_LOG) return;
+function pagerDemoCurrent(run) {
+  return run === demoRun;
+}
+function pagerAnalysisCurrent(run, expectedVersion) {
+  return pagerDemoCurrent(run) && version === expectedVersion;
+}
+function pagerDemoSuperseded(run, pagerVersion) {
+  return !pagerDemoCurrent(run) || version !== pagerVersion || !!(currentLog && currentLog !== PAGER_LOG);
+}
+function seedPagerAnalysis(run, expectedVersion) {
+  if (!pagerAnalysisCurrent(run, expectedVersion)) return false;
+  if (result && currentLog === PAGER_LOG) return true;
+  if (result || (currentLog && currentLog !== PAGER_LOG)) return false;
+  if (!pagerAnalysisCurrent(run, expectedVersion)) return false;
   const found = diagnoseLocal(PAGER_LOG);
   renderLog(PAGER_LOG, {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]});
+  return true;
 }
 function prepareDemoCowork() {
   $('coworkOwner').value = 'on-call';
@@ -1322,6 +1335,7 @@ async function playDemoAudio(blobOrUrl) {
 }
 async function runPagerDemo() {
   if (!$('runPagerDemo')) return;
+  const run = ++demoRun;
   demoAbort?.abort();
   demoAbort = new AbortController();
   const signal = demoAbort.signal;
@@ -1356,18 +1370,20 @@ async function runPagerDemo() {
     notice('Listen · Saaras and Dictate standing by for the pager clip.');
     const beforePager = version;
     await analyze(PAGER_LOG);
-    if (signal.aborted) return;
-    if (!(result && currentLog === PAGER_LOG)) {
-      if (!result && version === beforePager + 1) seedPagerAnalysis();
-      else {
-        notice('Demo stopped because another log analysis started.');
-        return;
-      }
+    if (!pagerDemoCurrent(run) || signal.aborted) return;
+    if (result && currentLog === PAGER_LOG) {
+      // Pager analysis finished and still owns the log view.
+    } else if (!result && version === beforePager + 1) {
+      if (!seedPagerAnalysis(run, beforePager + 1)) return;
+    } else {
+      return;
     }
+    const pagerVersion = version;
     let diagnosis = result;
     if (live) {
       try {
         const diagnosed = await timed('diagnose', () => demoFetch('/api/diagnose', {log: PAGER_LOG, lang: demoLang}, signal).then(r => r.json()));
+        if (pagerDemoSuperseded(run, pagerVersion)) return;
         diagnosis = diagnosed.value;
         pulseProduct('prism', diagnosed.ms);
       } catch (error) {
@@ -1444,6 +1460,7 @@ async function runPagerDemo() {
         }
       } else pulseProduct('mayura', null, live ? 'local' : 'offline');
     } else pulseProduct('mayura', null, keyedLive ? 'ready' : (live ? 'local' : 'offline'));
+    if (pagerDemoSuperseded(run, pagerVersion)) return;
     $('pagerReadback').textContent = spoken;
     $('script').textContent = spoken;
     let played = false;
@@ -1452,6 +1469,7 @@ async function runPagerDemo() {
         const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
         pulseProduct('bulbul', spokenRes.ms, 'live');
         const blob = await spokenRes.value.blob();
+        if (pagerDemoSuperseded(run, pagerVersion)) return;
         await playDemoAudio(URL.createObjectURL(blob));
         played = true;
       } catch {
@@ -1464,6 +1482,7 @@ async function runPagerDemo() {
       const clip = (replay && (diagnosis?.kind || 'python') === 'python') ? replay[demoLang] : null;
       pulseProduct('bulbul', null, clip ? 'replay' : (live ? 'local' : 'offline'));
       if (clip) {
+        if (pagerDemoSuperseded(run, pagerVersion)) return;
         await playDemoAudio('data:audio/mpeg;base64,' + clip.answer);
         played = true;
       }
@@ -1485,6 +1504,7 @@ async function runPagerDemo() {
       }
       try {
         const studio = await timed('studio', () => demoFetch('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}, signal).then(r => r.json()));
+        if (pagerDemoSuperseded(run, pagerVersion)) return;
         pulseProduct('content-studio', studio.ms);
         applyStudioBrief(studio.value);
       } catch {
@@ -1494,6 +1514,7 @@ async function runPagerDemo() {
       }
       try {
         const cowork = await timed('cowork', () => demoFetch('/api/cowork', {log:PAGER_LOG, lang:demoLang, owner:'on-call', severity:'high', collaborators:['Asha','Ravi']}, signal).then(r => r.json()));
+        if (pagerDemoSuperseded(run, pagerVersion)) return;
         renderCowork(cowork.value);
         const coworkMode = cowork.value.mode === 'live' ? 'live' : 'fallback';
         if (coworkMode !== 'live') liveFallbacks += 1;
@@ -1532,7 +1553,7 @@ async function runPagerDemo() {
   } catch (error) {
     if (error?.name !== 'AbortError') notice('Demo used the offline path after a live request failed. The log and patch are still available.');
   } finally {
-    button.disabled = false;
+    if (pagerDemoCurrent(run)) button.disabled = false;
   }
 }
 function mountWave5() {

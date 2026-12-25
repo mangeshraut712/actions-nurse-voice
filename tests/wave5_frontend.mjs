@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,6 +38,52 @@ assert(app.includes('await demoCtx.resume()') || app.includes('await demoCtx.res
 assert(app.includes("demoCtx.state !== 'running'"), 'AudioContext must resume from interrupted as well as suspended');
 assert(app.includes('seedPagerAnalysis'), 'failed pager analysis must seed the local pager diagnosis');
 assert(app.includes('beforePager + 1'), 'pager fallback must not cancel a newer analysis');
+assert(app.includes('let demoLang = \'en\', demoAbort = null, demoRun = 0'), 'pager demo must keep a run token');
+assert(app.includes('function pagerDemoSuperseded'), 'superseded demo runs must have a staleness check');
+assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check the analysis version before rendering');
+
+{
+  const seedStart = app.indexOf('function seedPagerAnalysis');
+  const seedEnd = app.indexOf('function prepareDemoCowork');
+  assert(seedStart >= 0 && seedEnd > seedStart, 'could not extract seedPagerAnalysis');
+  const seedSource = app.slice(seedStart, seedEnd);
+  assert(seedSource.indexOf('pagerAnalysisCurrent') < seedSource.indexOf('renderLog'),
+    'seedPagerAnalysis must check the run token before renderLog');
+  assert(seedSource.indexOf('pagerAnalysisCurrent') < seedSource.lastIndexOf('pagerAnalysisCurrent'),
+    'seedPagerAnalysis must recheck staleness immediately before renderLog');
+
+  let renders = 0;
+  let aborts = 0;
+  const context = {
+    demoRun: 1,
+    version: 4,
+    result: null,
+    currentLog: 'Run npm run build\nsrc/index.ts(3,10): error TS2305: Module "./api" has no exported member "fetchUser".',
+    PAGER_LOG: 'pager',
+    diagnoseLocal: () => ({kind: 'python', line: 8}),
+    copy: {scripts: {python: {en: 'brief'}}},
+    renderLog: () => { renders += 1; aborts += 1; context.version += 1; },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    'function pagerDemoCurrent(run){return run===demoRun}' +
+    'function pagerAnalysisCurrent(run, expectedVersion){return pagerDemoCurrent(run)&&version===expectedVersion}' +
+    seedSource,
+    context
+  );
+  assert(context.seedPagerAnalysis(1, 3) === false, 'stale pager fallback must refuse a superseded analysis version');
+  assert(renders === 0 && aborts === 0, 'stale pager fallback must not render or abort the newer controller');
+  context.version = 3;
+  context.currentLog = '';
+  assert(context.seedPagerAnalysis(1, 3) === true, 'failed pager analysis may seed only while its version is current');
+  assert(renders === 1, 'current pager fallback should render the pager log once');
+  renders = 0;
+  context.demoRun = 2;
+  context.version = 3;
+  context.result = null;
+  assert(context.seedPagerAnalysis(1, 3) === false, 'an older demo run token must not seed');
+  assert(renders === 0, 'an older demo run must not touch the DOM');
+}
 assert(app.includes("$('log').hidden = false"), 'pager demo must keep the rendered log visible');
 assert(app.includes('const playing = player.play()'), 'manual demo play must start inside the click gesture');
 assert(app.includes("$('demoAudio')?.pause()"), 'pauseAll must stop demo readback');
