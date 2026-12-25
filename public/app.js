@@ -910,25 +910,29 @@ function downloadText(name, text, type) {
   link.href = url; link.download = name; link.click();
   URL.revokeObjectURL(url);
 }
+const SECRET_VALUE = '(?:"[^"]*"|\'[^\']*\'|[^\\s"]+)';
 function redactHandoff(text) {
   return String(text || '')
-    .replace(/authorization:\s*bearer\s+[^\s"]+/ig, 'Authorization: Bearer [REDACTED]')
-    .replace(/\bbearer\s+[^\s"]+/ig, 'Bearer [REDACTED]')
-    .replace(/\bapi[\s_-]?key\s*[:=]\s*[^\s"]+/ig, 'api_key=[REDACTED]')
-    .replace(/\b(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*[^\s"]+/ig, 'token=[REDACTED]')
-    .replace(/\btoken\s*[:=]\s*[^\s"]+/ig, 'token=[REDACTED]')
-    .replace(/\bpassword\s*[:=]\s*[^\s"]+/ig, 'password=[REDACTED]')
+    .replace(new RegExp('authorization:\\s*bearer\\s+'+SECRET_VALUE, 'ig'), 'Authorization: Bearer [REDACTED]')
+    .replace(new RegExp('\\bbearer\\s+'+SECRET_VALUE, 'ig'), 'Bearer [REDACTED]')
+    .replace(new RegExp('\\bapi[\\s_-]?key\\s*[:=]\\s*'+SECRET_VALUE, 'ig'), 'api_key=[REDACTED]')
+    .replace(new RegExp('\\b(?:access|refresh|id|auth|github)[_-]?token\\s*[:=]\\s*'+SECRET_VALUE, 'ig'), 'token=[REDACTED]')
+    .replace(new RegExp('\\btoken\\s*[:=]\\s*'+SECRET_VALUE, 'ig'), 'token=[REDACTED]')
+    .replace(new RegExp('\\bpassword\\s*[:=]\\s*'+SECRET_VALUE, 'ig'), 'password=[REDACTED]')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED]')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED]')
-    .replace(/\baws_secret_access_key\s*[:=]\s*[^\s"]+/ig, 'aws_secret_access_key=[REDACTED]')
+    .replace(new RegExp('\\baws_secret_access_key\\s*[:=]\\s*'+SECRET_VALUE, 'ig'), 'aws_secret_access_key=[REDACTED]')
     .replace(/https?:\/\/[^/\s"]+:[^@/\s"]+@[^\s"]+/g, '[REDACTED]');
 }
-function redactJsonValue(value) {
-  if (typeof value === 'string') return redactHandoff(value);
-  if (Array.isArray(value)) return value.map(redactJsonValue);
+function secretJsonKey(key) {
+  return /^(?:password|passwd|secret|token|api[_-]?key|authorization|aws_secret_access_key)$/i.test(String(key || ''));
+}
+function redactJsonValue(value, key) {
+  if (typeof value === 'string') return secretJsonKey(key) ? '[REDACTED]' : redactHandoff(value);
+  if (Array.isArray(value)) return value.map(item => redactJsonValue(item));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [key, item] of Object.entries(value)) out[key] = redactJsonValue(item);
+    for (const [itemKey, item] of Object.entries(value)) out[itemKey] = redactJsonValue(item, itemKey);
     return out;
   }
   return value;
