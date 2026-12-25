@@ -216,7 +216,7 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
 | Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
 | Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
-| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; Mayura translates the handoff once | full log; API key |
+| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; Mayura translates the handoff and escalation notes when the language is not English | full log; API key |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
 | Token Factory eval | nothing in `--offline` mode | all fixtures |

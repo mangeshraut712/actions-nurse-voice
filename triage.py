@@ -66,6 +66,7 @@ COMMANDS = {
     "unknown": [
         "git status --short",
         "git log -1 --oneline",
+        "git rev-parse --short HEAD",
     ],
 }
 

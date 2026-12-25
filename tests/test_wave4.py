@@ -189,9 +189,15 @@ class CoworkWorkspaceTests(unittest.TestCase):
         self.assertEqual(data["kind"], "unknown")
         self.assertEqual(len(data["checklist"]), 3)
         self.assertEqual(data["checklist"][2]["action"], "Do not treat an exit code alone as a root cause.")
-        self.assertTrue(data["checklist"][2]["command"])
+        self.assertEqual(data["checklist"][1]["command"], "git log -1 --oneline")
+        self.assertEqual(data["checklist"][2]["command"], "git rev-parse --short HEAD")
+        self.assertIn("Unrecognized CI failure", data["markdown"])
         self.assertEqual(data["checklist"][0]["priority"], "P1")
         self.assertEqual(data["checklist"][1]["priority"], "P1")
+        expected = {"low": ("P3", "P2"), "medium": ("P2", "P2"), "high": ("P1", "P1"), "critical": ("P0", "P1")}
+        for severity, priorities in expected.items():
+            plan = cowork_workspace("Process completed with exit code 1.", "en", "on-call", severity, [])
+            self.assertEqual((plan["checklist"][0]["priority"], plan["checklist"][1]["priority"]), priorities)
 
     def test_live_path_sends_english_handoff_and_redacts_secrets(self):
         seen = {}
@@ -335,6 +341,8 @@ class CoworkUiTests(unittest.TestCase):
         self.assertIn("AbortError", app)
         self.assertIn("Cowork request cancelled.", app)
         self.assertIn("res.status === 400", app)
+        self.assertIn("try { body = await res.json(); }", app)
+        self.assertIn("git rev-parse --short HEAD", app)
         self.assertIn("#cowork", css)
         self.assertNotIn("button,select,textarea,input{", css)
         self.assertIn('#cowork input[type="text"]', css)
