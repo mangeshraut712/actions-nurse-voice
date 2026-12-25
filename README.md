@@ -67,7 +67,7 @@ flowchart LR
 | Saaras | Speech to text | `POST /api/transcribe` | `server.py` `transcribe()` | `POST /speech-to-text` · `saaras:v4` |
 | Bulbul | Spoken briefings and readback | `POST /api/speak`, `POST /api/listen` | `server.py` `synthesize()`, `speak_text()` | `POST /text-to-speech` · `bulbul:v4-flash` |
 | Dictate | Incident-note dictation | `POST /api/dictate` | `server.py` `dictate()` | Saaras v4 plus `POST /speech-to-text-translate` |
-| Mayura / Sarvam Translate | Briefing translation and Cowork handoff localization | `POST /api/translate`, `POST /api/cowork` | `server.py` `translate_text()`, `localize_cowork_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
+| Mayura / Sarvam Translate | Briefing translation and Cowork localization of both `handoff_summary` and `escalation_notes` | `POST /api/translate`, `POST /api/cowork` | `server.py` `translate_text()`, `localize_cowork_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
 | Document AI | PDF build-report parse jobs | `POST /api/analyze-document` | `server.py` `parse_pdf()`, `analyze_document()` | `POST /doc-ai/v1/job/parse`, status and results |
 | Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | `server.py` `voice_agent_turn()` | Saaras v4 → 105B Conversations → Bulbul v4-flash |
 | Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | `triage.py` `content_brief()`, `server.py` `studio_brief()` | Local brief plus optional Bulbul WAV |
@@ -216,7 +216,7 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
 | Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
 | Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
-| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; Mayura translates the handoff and escalation notes when the language is not English | full log; API key |
+| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
 | Token Factory eval | nothing in `--offline` mode | all fixtures |

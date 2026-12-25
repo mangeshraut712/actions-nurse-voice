@@ -137,7 +137,7 @@ class CoworkWorkspaceTests(unittest.TestCase):
             data = server.dispatch("/api/cowork", PAYLOAD)
         paths = [call.args[0] for call in request.call_args_list]
         self.assertEqual(paths[0], "v2/chat/completions")
-        self.assertIn("translate", paths)
+        self.assertEqual(paths.count("translate"), 2)
         self.assertEqual(data["mode"], "live")
         self.assertEqual(data["privacy"], "sarvam")
         self.assertIn("httpx", data["handoff_summary"])
@@ -189,8 +189,11 @@ class CoworkWorkspaceTests(unittest.TestCase):
         self.assertEqual(data["kind"], "unknown")
         self.assertEqual(len(data["checklist"]), 3)
         self.assertEqual(data["checklist"][2]["action"], "Do not treat an exit code alone as a root cause.")
-        self.assertEqual(data["checklist"][1]["command"], "git log -1 --oneline")
-        self.assertEqual(data["checklist"][2]["command"], "git rev-parse --short HEAD")
+        self.assertEqual(
+            [item["command"] for item in data["checklist"]],
+            ["git status --short", "git log -1 --oneline", "git diff --stat HEAD~1..HEAD"],
+        )
+        self.assertEqual(len({item["command"] for item in data["checklist"]}), 3)
         self.assertIn("Unrecognized CI failure", data["markdown"])
         self.assertEqual(data["checklist"][0]["priority"], "P1")
         self.assertEqual(data["checklist"][1]["priority"], "P1")
@@ -198,6 +201,10 @@ class CoworkWorkspaceTests(unittest.TestCase):
         for severity, priorities in expected.items():
             plan = cowork_workspace("Process completed with exit code 1.", "en", "on-call", severity, [])
             self.assertEqual((plan["checklist"][0]["priority"], plan["checklist"][1]["priority"]), priorities)
+            self.assertEqual(
+                [item["command"] for item in plan["checklist"]],
+                ["git status --short", "git log -1 --oneline", "git diff --stat HEAD~1..HEAD"],
+            )
 
     def test_live_path_sends_english_handoff_and_redacts_secrets(self):
         seen = {}
@@ -342,7 +349,9 @@ class CoworkUiTests(unittest.TestCase):
         self.assertIn("Cowork request cancelled.", app)
         self.assertIn("res.status === 400", app)
         self.assertIn("try { body = await res.json(); }", app)
-        self.assertIn("git rev-parse --short HEAD", app)
+        self.assertIn("parseError?.name === 'AbortError'", app)
+        self.assertIn("git diff --stat HEAD~1..HEAD", app)
+        self.assertIn("Array.isArray(body.checklist)", app)
         self.assertIn("#cowork", css)
         self.assertNotIn("button,select,textarea,input{", css)
         self.assertIn('#cowork input[type="text"]', css)
@@ -350,6 +359,7 @@ class CoworkUiTests(unittest.TestCase):
         self.assertIn('type="text"', html)
         self.assertIn("## Eleven Sarvam capabilities", readme)
         self.assertIn("| Cowork |", readme)
+        self.assertIn("two Translate calls for `handoff_summary` and `escalation_notes`", readme)
         self.assertIn("`POST /api/cowork`", readme)
         self.assertIn("product_count", readme)
         index = (ROOT / "api" / "index.py").read_text()

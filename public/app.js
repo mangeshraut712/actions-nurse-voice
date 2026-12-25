@@ -672,7 +672,7 @@ const COMMANDS = {
   typescript: ['npx tsc --noEmit --pretty false','git grep -n TS2305','npm run build'],
   npm: ['npm ci --dry-run','git diff -- package.json package-lock.json','npm ci'],
   disk: ['df -h','du -sh . /tmp','df -h .'],
-  unknown: ['git status --short','git log -1 --oneline','git rev-parse --short HEAD']
+  unknown: ['git status --short','git log -1 --oneline','git diff --stat HEAD~1..HEAD']
 };
 const CATEGORIES = {python:'missing-python-module',typescript:'missing-typescript-export',npm:'npm-lockfile-mismatch',disk:'runner-disk-full',unknown:'insufficient-evidence'};
 let agentSession = null, agentAbort = null, studioAudio = null, studioFile = 'ci-postmortem.md';
@@ -1042,13 +1042,18 @@ $('runCowork').onclick = async () => {
     if (live) {
       const res = await fetch('/api/cowork',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(payload),signal:controller.signal});
-      let body = {};
-      try { body = await res.json(); } catch { body = {}; }
+      let body = null;
+      try { body = await res.json(); }
+      catch (parseError) {
+        if (parseError?.name === 'AbortError') throw parseError;
+        body = null;
+      }
       if (res.status === 400) {
-        $('coworkNotice').textContent = body.error || 'Invalid Cowork request.';
+        $('coworkNotice').textContent = (body && body.error) || 'Invalid Cowork request.';
         return;
       }
-      if (!res.ok) throw Error(body.error || 'service');
+      if (!res.ok) throw Error((body && body.error) || 'service');
+      if (!body || typeof body !== 'object' || !Array.isArray(body.checklist)) throw Error('service');
       data = body;
     } else {
       data = localCowork();
