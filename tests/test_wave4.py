@@ -202,6 +202,17 @@ class CoworkWorkspaceTests(unittest.TestCase):
                 self.assertEqual(data["handoff_summary"], SCRIPTS["python"]["en"])
                 self.assertIn("offline handoff", data["notice"])
 
+        def malformed_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            if path == "v2/chat/completions":
+                return {"choices": [{"message": None}]}
+            raise AssertionError(path)
+
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=malformed_request):
+            data = server.cowork_incident(LOG, "en", "Asha", "high", ["Ravi"])
+        self.assertEqual(data["mode"], "offline")
+        self.assertEqual(data["handoff_summary"], SCRIPTS["python"]["en"])
+        self.assertIn("offline handoff", data["notice"])
+
     def test_status_lists_eleven_products_including_cowork(self):
         payload = server.status_payload()
         self.assertEqual(payload["products"], PRODUCTS)
