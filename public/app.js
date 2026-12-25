@@ -156,7 +156,7 @@ async function analyze(log) {
     if (data.script && data.scripts) data.scripts[lang] = data.script;
     if (data.script) { $('script').textContent = data.script; $('script').lang = lang; }
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
-    pulseProduct('prism', data.latency_ms, data.mode === 'live' ? 'live' : null);
+    pulseProduct('prism', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
   }
@@ -207,8 +207,7 @@ function setLang(next) {
   for (const item of $('languages').children) item.setAttribute('aria-pressed', item.lang===lang);
   for (const button of $('demoLangs')?.children || [])
     button.setAttribute('aria-pressed', String(button.dataset.demoLang === lang));
-  if (currentLog) analyze(currentLog);
-  else if (result) reset();
+  if (result) reset();
   else {
     applyUi();
     clearChat();
@@ -1105,7 +1104,7 @@ $('runCowork').onclick = async () => {
       data = localCowork();
     }
     renderCowork(data);
-    pulseProduct('cowork', data.latency_ms, data.mode === 'live' ? 'live' : null);
+    pulseProduct('cowork', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
     showTelemetry('coworkTelemetry', data, data.mode === 'live' ? 'sarvam-105b-conversations' : 'offline-copybook');
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
@@ -1617,14 +1616,7 @@ async function analyzeDroppedFile(file) {
   try {
     if (name.endsWith('.log') || name.endsWith('.txt')) {
       const payload = await readFilePayload(file);
-      if (live) {
-        const started = performance.now();
-        const data = await (await post('/api/diagnose', {log: payload.text, lang})).json();
-        data.latency_ms = data.latency_ms ?? Math.round(performance.now() - started);
-        renderLog(payload.text, data);
-        if (data.script) { $('script').textContent = data.script; $('script').lang = lang; }
-        showTelemetry('diagnoseTelemetry', data, 'local-rules');
-      } else analyze(payload.text);
+      analyze(payload.text);
       return;
     }
     if (name.endsWith('.pdf')) {
@@ -1633,10 +1625,14 @@ async function analyzeDroppedFile(file) {
         $('match').textContent = 'PDF upload is available in the local live server.';
         return;
       }
+      result = null;
+      reset();
+      const id = version;
       const payload = await readFilePayload(file);
       const started = performance.now();
       const data = await (await post('/api/document-ai', {filename: file.name, content: payload.encoded, encoding: 'base64', lang})).json();
-      pulseProduct('document-ai', performance.now() - started, keyedLive ? 'live' : 'local');
+      if (id !== version) return;
+      pulseProduct('document-ai', performance.now() - started, data.source === 'document-ai' ? 'live' : 'local');
       $('privacyNotice').textContent = data.notice;
       if (data.log) {
         renderLog(data.log, data);
@@ -1683,7 +1679,10 @@ async function runStressTest() {
     let data;
     if (live) {
       const started = performance.now();
-      data = await (await post('/api/stress-test', {lang: lang === 'en' ? 'hi-IN' : lang})).json();
+      const res = await fetch('/api/stress-test', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({lang: lang === 'en' ? 'hi-IN' : lang})});
+      if (!res.ok) throw Error((await res.json()).error);
+      data = await res.json();
       data.latency_ms = data.latency_ms ?? Math.round(performance.now() - started);
     } else {
       const output = copy.scripts.python[lang === 'en' ? 'hi' : lang];

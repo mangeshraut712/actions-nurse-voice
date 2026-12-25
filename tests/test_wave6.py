@@ -46,7 +46,17 @@ class Wave6DiagnoseAndCoworkTests(unittest.TestCase):
         self.assertEqual(data["line"], 3)
         self.assertIn("httpx", data["scripts"]["hi"])
         self.assertIn("latency_ms", data)
-        self.assertIn(data["telemetry"]["mode"], {"LIVE", "OFFLINE"})
+        self.assertEqual(data["telemetry"]["mode"], "OFFLINE")
+        self.assertEqual(data["model"], "local-rules")
+
+    def test_keyed_diagnose_stays_local_and_does_not_call_mayura(self):
+        with patch("server.keyed", return_value=True), patch("server.request_json") as request:
+            data = server.dispatch("/api/diagnose", {"log": GHA_LOG, "lang": "hi-IN"})
+        request.assert_not_called()
+        self.assertEqual(data["kind"], "python")
+        self.assertEqual(data["mode"], "offline")
+        self.assertEqual(data["model"], "local-rules")
+        self.assertIn("httpx", data["script"])
 
     def test_live_cowork_succeeds_on_timestamped_gha_log(self):
         seen = {}

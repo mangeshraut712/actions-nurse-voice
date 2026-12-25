@@ -722,18 +722,6 @@ def diagnose_request(data):
         payload["lang"] = short_lang(data["lang"])
         payload["language_code"] = LANGUAGE_CODES[payload["lang"]]
         payload["script"] = payload["scripts"][payload["lang"]]
-        if keyed() and payload["lang"] != "en" and payload["kind"] != "unknown":
-            try:
-                translated = translate_text(
-                    payload["scripts"]["en"], "en", payload["lang"], "mayura:v1",
-                )
-                payload["script"] = translated["translated_text"]
-                payload["scripts"][payload["lang"]] = payload["script"]
-                live = True
-                model = "mayura:v1"
-            except (VoiceError, ValueError):
-                live = False
-                model = "local-rules"
     if "mode" in data and data["mode"] not in (None, ""):
         if not isinstance(data["mode"], str) or len(data["mode"]) > 40:
             raise ValueError("mode must be a short string")

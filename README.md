@@ -271,7 +271,7 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
 | Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
 | Stress harness | Optional live Mayura translation of a synthetic code-mixed `httpx` failure; secret probe and eval matrix stay local | sentinel secrets; API key |
-| Drop `.log` / `.txt` | nothing for diagnosis; live diagnose may send the reviewed English briefing to Mayura | raw log |
+| Drop `.log` / `.txt` | nothing | raw log stays on this device for local diagnosis |
 | Drop `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
