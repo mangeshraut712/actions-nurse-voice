@@ -74,4 +74,6 @@ The pre-existing MIT-licensed [Actions Nurse](https://github.com/mangeshraut712/
 
 Run `docker compose exec -T voice python -m unittest discover -s tests -v` and `node --check public/app.js`. The unit tests make no live speech requests. For manual verification play the Python sample in all three languages, pause, seek and switch speed. Check a blank log and a log containing only an exit code.
 
+For a keyless check, run `python checks/offline.py` from this directory with Python, FFmpeg and FFprobe installed. It fully decodes all six recorded audio clips and exercises five synthetic diagnoses and the missing-key fallback through the real local HTTP service. It uses an empty temporary configuration and an ephemeral loopback port, with provider requests disabled. This checks recorded audio integrity and local behavior, not fresh Sarvam responses, browser playback, microphone access or latency.
+
 With Playwright, Chrome and Playwright WebKit installed and the Docker app running, run `node checks/browser.cjs` from this directory. The check plays the recorded examples offline, then uses mock chat replies to verify mobile layout, text rendering and conversation isolation without spending credits.
