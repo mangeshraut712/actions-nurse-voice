@@ -461,7 +461,7 @@ def translate_text(text, source, target, model="mayura:v1"):
             if kind == "id" or not _needs_conversion(chunk):
                 converted_parts.append(chunk)
                 continue
-            remaining = LIVE_TOTAL_TIMEOUT - (time.monotonic() - started)
+            remaining = TRANSLATE_TOTAL_TIMEOUT - (time.monotonic() - started)
             if remaining <= 0:
                 raise VoiceError("translate")
             lead = chunk[:len(chunk) - len(chunk.lstrip())]
@@ -718,6 +718,7 @@ MAX_LIVE_PROSE_SEGMENTS = 4
 MAX_TRANSLATE_PROSE_SEGMENTS = 12
 LIVE_SEGMENT_TIMEOUT = 10
 LIVE_TOTAL_TIMEOUT = 15.0
+TRANSLATE_TOTAL_TIMEOUT = 45.0
 
 
 def _needs_conversion(chunk):

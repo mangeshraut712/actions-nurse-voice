@@ -279,7 +279,7 @@ class MayuraPrivacyTests(unittest.TestCase):
             return clock["now"]
 
         def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
-            clock["now"] += 10
+            clock["now"] += 20
             return {"translated_text": "खंड", "source_language_code": "en-IN"}
 
         with patch("server.time.monotonic", side_effect=fake_monotonic), \
@@ -348,9 +348,21 @@ class MayuraPrivacyTests(unittest.TestCase):
             self.assertNotIn("TKN", payload["input"])
             return {"translated_text": "जाँच करें", "source_language_code": "en-IN"}
 
-        with patch("server.request_json", side_effect=tracking_request):
+        clock = {"now": 20.0}
+
+        def fake_monotonic():
+            return clock["now"]
+
+        def timed_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            clock["now"] += 2.0
+            return tracking_request(path, body, mime, method, timeout, limit, extra_headers)
+
+        with patch("server.time.monotonic", side_effect=fake_monotonic), \
+                patch("server.request_json", side_effect=timed_request):
             data = server.translate_text(text, "en", "hi")
         self.assertGreaterEqual(len(seen), 5)
+        self.assertGreater(clock["now"] - 20.0, server.LIVE_TOTAL_TIMEOUT)
+        self.assertLessEqual(clock["now"] - 20.0, server.TRANSLATE_TOTAL_TIMEOUT)
         for token in identifiers:
             self.assertIn(token, data["translated_text"])
         self.assertFalse(placeholder_leaked(data["translated_text"]))
