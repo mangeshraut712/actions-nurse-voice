@@ -228,6 +228,7 @@ class StaticFallbackTests(unittest.TestCase):
         self.assertIn("scriptLang", app)
         self.assertIn("abortDictate", app)
         self.assertIn("dictateSession", app)
+        self.assertIn("session !== dictateSession", app)
         self.assertNotIn("dictateAborted = false;\n    $('dictateRecord')", app)
         self.assertIn("Dictate incident note", html)
         self.assertIn("Auto-detect language", html)

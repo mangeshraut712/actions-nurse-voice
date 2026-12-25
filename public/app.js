@@ -475,7 +475,6 @@ $('dictateRecord').onclick=async()=>{
     stream=await navigator.mediaDevices.getUserMedia({audio:true});
     if (dictateAborted || session !== dictateSession) {
       stream.getTracks().forEach(t=>t.stop());
-      controls();
       return;
     }
     const chunks=[];
@@ -483,6 +482,7 @@ $('dictateRecord').onclick=async()=>{
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     rec.onstop=()=>{
       stream.getTracks().forEach(t=>t.stop());
+      if (session !== dictateSession) return;
       clearTimeout(dictateTimeout);
       if (dictateAborted) {
         dictateAborted = false;
@@ -509,6 +509,7 @@ $('dictateRecord').onclick=async()=>{
     controls();
   }catch{
     stream?.getTracks().forEach(t=>t.stop());
+    if (session !== dictateSession) return;
     controls();
     $('dictateNotice').textContent='Microphone unavailable. Use the local incident note instead.';
   }
