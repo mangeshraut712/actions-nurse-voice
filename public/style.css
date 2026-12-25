@@ -33,9 +33,13 @@ textarea{padding:12px;display:block;margin-top:0}
 .hint{color:#536a61;font-size:14px;margin:10px 0}
 .output .hint{color:#b3cec2}
 #report{width:100%;margin:8px 0}
-#dictate{margin-top:20px}
-#dictate textarea{height:180px}
-#copyNote,#dictateSend{background:#183f34;color:white}
+#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism{margin-top:20px}
+#dictate textarea,#studio textarea,#prism textarea{height:180px}
+#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio{background:#183f34;color:white}
+#transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport{height:auto;min-height:84px}
+#agentHistory article{padding:14px;border-radius:14px;background:#eef5ef;margin:10px 0}
+.check{display:flex;align-items:center;gap:8px}
+.check input{width:auto}
 #languages [aria-pressed=true]{background:#f0f9eb;color:#123b31}
 #play{background:#c1fa8e;color:#113b33;border-radius:50%;width:60px;height:60px;font-size:24px;flex:none;padding:0}
 #play:disabled{opacity:.6;cursor:wait}

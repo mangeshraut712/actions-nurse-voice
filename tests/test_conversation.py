@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -51,11 +52,13 @@ class ConversationTests(unittest.TestCase):
     @patch("server.speak_text", return_value=b"clip")
     def test_only_server_answer_can_be_spoken(self, speak, settings):
         token = server.dispatch("/ask", self.payload)["turn"]
+        server.turns.clear()
         self.assertEqual(server.dispatch("/listen", {"turn": token}), b"clip")
         speak.assert_called_once_with("Check the folder.", "en", "dummy", {})
         with self.assertRaises(ValueError):
             server.dispatch("/listen", {"turn": token, "text": "client text"})
-        with patch("server.time.monotonic", return_value=server.turns[token][0]):
+        server.turns.clear()
+        with patch("server.time.time", return_value=10**12):
             with self.assertRaisesRegex(server.VoiceError, "expired"):
                 server.dispatch("/listen", {"turn": token})
 
@@ -89,7 +92,8 @@ class ConversationTests(unittest.TestCase):
         self.request.assert_not_called()
 
     def test_chat_key_independent_of_private_voice_config(self):
-        with patch("server.Path.read_text", side_effect=[FileNotFoundError(),
+        with patch.dict(os.environ, {"SARVAM_API_KEY": "", "VERCEL": ""}, clear=False), \
+                patch("server.Path.read_text", side_effect=[FileNotFoundError(),
                                                         "test-only", "test-only", FileNotFoundError()]):
             with self.assertRaisesRegex(server.VoiceError, "setup"):
                 server.api_key()

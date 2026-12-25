@@ -1,14 +1,131 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="0; url=public/index.html">
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Actions Nurse Voice · CI Readback</title>
 <link rel="icon" href="data:,">
-<link rel="canonical" href="public/index.html">
-</head>
-<body>
-<p><a href="public/index.html">Open the 10-language CI Readback demo</a></p>
-</body>
-</html>
+<link rel="stylesheet" href="public/style.css"><script defer src="public/app.js"></script>
+</head><body>
+<header><b><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#143e36"/><path d="M5 19h6l4-11 5 20 4-13 2 4h5" fill="none" stroke="#caff90" stroke-linejoin="round" stroke-width="2.5"/></svg>Actions Nurse <em>Voice</em></b><small id="status">Checking setup…</small></header>
+<main>
+<h1>Hear why your build failed<span>.</span></h1>
+<p id="lede">Choose a sample or paste a CI log. Hear the first match, then ask a follow-up in any of 10 Indian languages.</p>
+<div class="grid">
+<section class="input">
+<div class="row"><h2 id="buildLogTitle">Build log</h2><button id="edit">Paste log</button></div>
+<label for="sample" id="sampleLabel">Sample failure</label>
+<select id="sample"><option value="python">Python · Missing module</option><option value="typescript">TypeScript · Missing export</option><option value="npm">npm · Lockfile mismatch</option><option value="disk">Runner · Disk full</option><option value="unknown">Unknown failure</option></select>
+<div id="log" tabindex="0" aria-label="Log excerpt"></div>
+<div hidden id="custom"><label for="raw">Remove secrets and private details first.</label>
+<textarea id="raw" spellcheck="false" autocomplete="off" maxlength="12000" placeholder="Paste up to 12,000 characters"></textarea><button id="run">Analyze log →</button></div>
+<label for="report" id="uploadLabel">Upload build report</label>
+<input id="report" type="file" accept=".txt,.log,.json,.pdf,.md,text/plain,application/json,application/pdf,text/markdown">
+<p id="privacyNotice" class="hint">Text, log and JSON reports stay on this device. A PDF is sent to Sarvam Document AI only when the local server has an API key.</p>
+<div id="match" role="status"></div>
+</section>
+<section class="output">
+<div class="row"><h2 id="briefingTitle">Voice briefing</h2><small>by Sarvam AI</small></div>
+<div id="languages" role="group" aria-label="Briefing language"></div>
+<div class="row tools">
+<button id="detect" type="button" disabled>Auto-detect language</button>
+<button id="translate" type="button" disabled>Translate briefing</button>
+</div>
+<div class="row player"><button id="play" disabled aria-label="Play briefing">▶</button>
+<div class="timeline"><svg id="bars" viewBox="0 0 360 48" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" min="0" max="1" step=".01" value="0" id="seek" aria-label="Seek in seconds" disabled></div>
+<button id="speed" aria-label="Playback speed">1×</button></div>
+<div class="row meta"><span id="message" role="status"></span><time id="clock">0:00</time></div>
+<audio id="audio"></audio>
+<h3>Transcript</h3><div id="script" aria-live="polite"></div>
+<p id="replayHint" class="hint">Recorded Sarvam replay is available offline for English, Hindi and Marathi on the Python sample.</p>
+</section></div>
+<section id="coach" aria-labelledby="coachTitle">
+<div class="row"><h2 id="coachTitle">Ask about this failure</h2><button id="clear">Clear chat</button></div>
+<div id="context"></div>
+<div id="conversation" aria-live="polite"></div>
+<div id="prompts"></div>
+<label for="question">Keep names, logs and secrets out of questions.</label>
+<div id="composer">
+<button id="record" disabled>● Record</button>
+<textarea id="question" rows="2" maxlength="500" spellcheck="false" autocomplete="off" disabled></textarea>
+<button id="ask" disabled>Ask →</button>
+</div>
+<div id="review" hidden><audio id="previewAudio" controls></audio><button id="upload">Transcribe with Sarvam</button><button id="discard">Discard</button></div>
+<div id="notice" role="status"></div>
+<small>Record up to 15 seconds. Review locally before sending audio for transcription. Ask shares your question, the general diagnosis and one previous exchange with Sarvam. Listen sends the answer for speech.</small>
+</section>
+<section id="dictate" aria-labelledby="dictateTitle">
+<div class="row"><h2 id="dictateTitle">Dictate incident note</h2><button id="dictateRecord" type="button" disabled>● Dictate</button></div>
+<p class="hint">Records or accepts speech, transcribes it with Saaras v4, and builds a copyable GitHub incident summary next to the matched CI evidence line.</p>
+<div id="dictateReview" hidden>
+<audio id="dictatePreview" controls></audio>
+<button id="dictateSend" type="button" disabled>Transcribe incident note</button>
+<button id="dictateDiscard" type="button">Discard</button>
+</div>
+<label for="note">Incident note</label>
+<textarea id="note" rows="8" spellcheck="false" readonly placeholder="The incident summary appears here."></textarea>
+<button id="copyNote" type="button">Copy incident note</button>
+<div id="dictateNotice" role="status"></div>
+</section>
+<section id="transliterate" aria-labelledby="transliterateTitle">
+<div class="row"><h2 id="transliterateTitle">Transliterate identifiers</h2><button id="runTransliterate" type="button">Transliterate</button></div>
+<p class="hint">Convert Hindi, Marathi, Tamil and the other briefing scripts to Romanized Latin, or the reverse, while keeping <code>httpx</code>, <code>TS2305</code> and file paths unchanged. Live mode calls <code>POST /transliterate</code>.</p>
+<label for="transliterateSource">Source language</label>
+<select id="transliterateSource"></select>
+<label for="transliterateTarget">Target language</label>
+<select id="transliterateTarget"></select>
+<label for="transliterateInput">Text to transliterate</label>
+<textarea id="transliterateInput" rows="3" maxlength="1000" spellcheck="false">पायथन को मॉड्यूल httpx नहीं मिला। TS2305 stays searchable.</textarea>
+<label for="transliterateOutput">Transliterated text</label>
+<textarea id="transliterateOutput" rows="3" readonly></textarea>
+<div id="transliterateNotice" role="status"></div>
+</section>
+<section id="docTranslate" aria-labelledby="docTranslateTitle">
+<div class="row"><h2 id="docTranslateTitle">Document translation</h2><button id="runDocTranslate" type="button">Translate document</button></div>
+<p class="hint">Translate a <code>.txt</code>, <code>.log</code> or <code>.md</code> build note with Sarvam Document Translation jobs. Without a key the file stays on this device.</p>
+<label for="docSource">Source language</label>
+<select id="docSource"></select>
+<label for="docTarget">Target language</label>
+<select id="docTarget"></select>
+<label for="docInput">Document text</label>
+<textarea id="docInput" rows="4" maxlength="12000" spellcheck="false" placeholder="Paste a short build note"></textarea>
+<label for="docOutput">Translated document</label>
+<textarea id="docOutput" rows="4" readonly></textarea>
+<div id="docNotice" role="status"></div>
+</section>
+<section id="voiceAgent" aria-labelledby="voiceAgentTitle">
+<div class="row"><h2 id="voiceAgentTitle">Hands-free CI triage</h2><button id="agentCancel" type="button">Cancel turn</button></div>
+<p class="hint">Voice Agent Session: Saaras v4 speech-to-text, Sarvam 105B Conversations triage with next-check actions, then Bulbul v4-flash spoken readback. Static mode simulates the same loop from the reviewed briefing.</p>
+<div id="agentHistory" aria-live="polite"></div>
+<label for="agentQuestion">Spoken or typed triage question</label>
+<textarea id="agentQuestion" rows="2" maxlength="500" spellcheck="false">What should I check first?</textarea>
+<div class="row tools">
+<button id="agentTurn" type="button">Run voice turn</button>
+<button id="agentListen" type="button" disabled>Hands-free listen</button>
+</div>
+<audio id="agentAudio" controls></audio>
+<div id="agentNotice" role="status"></div>
+</section>
+<section id="studio" aria-labelledby="studioTitle">
+<div class="row"><h2 id="studioTitle">Content Studio</h2><button id="runStudio" type="button">Generate brief</button></div>
+<p class="hint">Turn the diagnosed failure and evidence line into a multilingual incident brief, pull-request comment and downloadable Markdown postmortem.</p>
+<label for="studioPersona">Voice persona</label>
+<select id="studioPersona"><option value="calm">Calm incident lead</option><option value="direct">Direct on-call engineer</option><option value="coach">Patient CI coach</option></select>
+<label class="check"><input id="studioSpeak" type="checkbox"> Export Bulbul WAV when a local key is configured</label>
+<label for="studioMarkdown">Markdown postmortem</label>
+<textarea id="studioMarkdown" rows="10" readonly></textarea>
+<div class="row tools">
+<button id="downloadStudio" type="button" disabled>Download Markdown</button>
+<button id="downloadStudioAudio" type="button" disabled>Download WAV</button>
+</div>
+<div id="studioNotice" role="status"></div>
+</section>
+<section id="prism" aria-labelledby="prismTitle">
+<div class="row"><h2 id="prismTitle">Sarvam Prism</h2><button id="runPrism" type="button">Build remediation plan</button></div>
+<p class="hint">Correlate the pasted CI log, an optional uploaded report and deterministic rules into a structured JSON remediation plan.</p>
+<label for="prismReport">Optional report text</label>
+<textarea id="prismReport" rows="3" maxlength="12000" spellcheck="false" placeholder="Paste extracted report text to correlate"></textarea>
+<label for="prismPlan">Remediation plan</label>
+<textarea id="prismPlan" rows="12" readonly></textarea>
+<div id="prismNotice" role="status"></div>
+</section>
+<footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> <span id="footerText">Logs stay on this device. Briefing playback sends a prewritten explanation to Sarvam. Check AI suggestions before acting.</span></footer>
+</main></body></html>

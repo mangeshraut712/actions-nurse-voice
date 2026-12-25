@@ -1,5 +1,22 @@
 {
-  "redirects": [
-    { "source": "/", "destination": "/public/index.html", "permanent": false }
-  ]
+  "rewrites": [
+    { "source": "/api", "destination": "/api/index" },
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/", "destination": "/public/index.html" },
+    { "source": "/index.html", "destination": "/public/index.html" },
+    { "source": "/app.js", "destination": "/public/app.js" },
+    { "source": "/style.css", "destination": "/public/style.css" },
+    { "source": "/copybook.json", "destination": "/public/copybook.json" },
+    { "source": "/indic.json", "destination": "/public/indic.json" },
+    { "source": "/status.json", "destination": "/public/status.json" },
+    { "source": "/replay.html", "destination": "/public/replay.html" }
+  ],
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{server.py,copybook.py,rules.py,indic.py,triage.py,evals/**,api/gateway.py}"
+    },
+    "api/[...slug].py": {
+      "includeFiles": "{server.py,copybook.py,rules.py,indic.py,triage.py,evals/**,api/gateway.py,api/index.py}"
+    }
+  }
 }
