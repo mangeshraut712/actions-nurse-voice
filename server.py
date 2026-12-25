@@ -21,8 +21,8 @@ from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers)
 from rules import diagnose
-from triage import (CHECKS, PERSONAS, content_brief, local_document_translation,
-                    prism_plan, voice_agent_reply)
+from triage import (CHECKS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
+                    local_document_translation, prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
 CONFIG = Path(os.getenv("VOICE_CONFIG", "/run/voice"))
@@ -938,6 +938,226 @@ def studio_brief(kind, lang, evidence, line, persona, speak):
     return brief
 
 
+PRODUCTS = (
+    "Sarvam 105B",
+    "Token Factory",
+    "Sarvam Prism",
+    "Saaras",
+    "Bulbul",
+    "Dictate",
+    "Mayura / Sarvam Translate",
+    "Document AI",
+    "Voice Agents",
+    "Content Studio",
+    "Cowork",
+)
+
+
+def parse_cowork_json(text):
+    if not isinstance(text, str) or not text.strip():
+        return None
+    raw = text.strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        start, end = raw.find("{"), raw.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        try:
+            data = json.loads(raw[start:end + 1])
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(data, dict):
+        return None
+    handoff = data.get("handoff_summary")
+    escalation = data.get("escalation_notes")
+    if not isinstance(handoff, str) or not handoff.strip():
+        return None
+    parsed = {"handoff_summary": handoff.strip()[:800]}
+    if isinstance(escalation, str) and escalation.strip():
+        parsed["escalation_notes"] = escalation.strip()[:800]
+    checklist = data.get("checklist")
+    if isinstance(checklist, list):
+        cleaned = []
+        for item in checklist[:6]:
+            if not isinstance(item, dict):
+                cleaned.append({})
+                continue
+            action = item.get("action")
+            command = item.get("command")
+            owner = item.get("owner")
+            priority = item.get("priority")
+            live_priority = priority.strip().upper() if isinstance(priority, str) else ""
+            if not isinstance(action, str) or not action.strip():
+                cleaned.append({})
+                continue
+            cleaned.append({
+                "owner": owner.strip()[:40] if isinstance(owner, str) and owner.strip() else None,
+                "action": action.strip()[:240],
+                "command": command.strip()[:120] if isinstance(command, str) and command.strip() else None,
+                "priority": live_priority if live_priority in {"P0", "P1", "P2", "P3"} else None,
+            })
+        if any(cleaned):
+            parsed["checklist"] = cleaned
+    return parsed
+
+
+def localize_cowork_text(text, lang):
+    if lang == "en" or not isinstance(text, str) or not text.strip():
+        return text
+    translated = translate_text(text[:1000], "en", lang, "mayura:v1")
+    return translated["translated_text"]
+
+
+SECRETISH = re.compile(
+    r"(?i)("
+    r"authorization:\s*bearer\s+\S+"
+    r"|bearer\s+\S+"
+    r"|api[\s_-]?key\s*[:=]\s*\S+"
+    r"|token\s*[:=]\s*\S+"
+    r"|password\s*[:=]\s*\S+"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|aws_secret_access_key\s*[:=]\s*\S+"
+    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
+    r")"
+)
+
+
+def redact_cowork_evidence(text):
+    if not isinstance(text, str) or not text.strip():
+        return "none"
+    return SECRETISH.sub("[redacted]", text.strip())[:240]
+
+
+def refresh_cowork_markdown(workspace):
+    heading = HEADINGS.get(workspace["kind"], "CI incident")
+    match = (f"Line {workspace['line']}: {workspace['evidence_line']}"
+             if workspace.get("line") and workspace.get("evidence_line")
+             else "No recognized signature.")
+    roster = ", ".join(workspace["collaborators"]) if workspace["collaborators"] else "none listed"
+    workspace["markdown"] = "\n".join([
+        f"# Cowork incident workspace: {heading}",
+        "",
+        "- Product: Sarvam Cowork",
+        f"- Language: {workspace['language']}",
+        f"- Owner: {workspace['owner']}",
+        f"- Severity: {workspace['severity']}",
+        f"- Collaborators: {roster}",
+        f"- Category: {workspace['category']}",
+        f"- Matched evidence: {match}",
+        "",
+        "## Team handoff",
+        workspace["handoff_summary"],
+        "",
+        "## Assigned checklist",
+        *[
+            f"{index}. [{item['priority']}] {item['owner']}: {item['action']} "
+            f"Verify with `{item['command']}`."
+            for index, item in enumerate(workspace["checklist"], 1)
+        ],
+        "",
+        "## Escalation notes",
+        workspace["escalation_notes"],
+        "",
+        "Share this brief with the next teammate. Do not paste secrets or the full raw log.",
+    ])
+    workspace["brief"] = {
+        "product": workspace["product"],
+        "kind": workspace["kind"],
+        "lang": workspace["lang"],
+        "language": workspace["language"],
+        "owner": workspace["owner"],
+        "severity": workspace["severity"],
+        "collaborators": workspace["collaborators"],
+        "category": workspace["category"],
+        "evidence_line": workspace["evidence_line"],
+        "line": workspace["line"],
+        "checklist": workspace["checklist"],
+        "handoff_summary": workspace["handoff_summary"],
+        "escalation_notes": workspace["escalation_notes"],
+    }
+    return workspace
+
+
+def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None):
+    lang = short_lang(lang)
+    workspace = cowork_workspace(log, lang, owner, severity, collaborators)
+    workspace["mode"] = "offline"
+    workspace["privacy"] = "local"
+    if not keyed():
+        workspace["notice"] = (
+            "No Sarvam API key is configured, so Cowork used the reviewed offline handoff."
+        )
+        return workspace
+    try:
+        prompt = (
+            "You are a Sarvam Cowork teammate coordinating a CI incident. "
+            "Return JSON only with keys handoff_summary, escalation_notes and checklist. "
+            "handoff_summary is two short English sentences. "
+            "escalation_notes is one English sentence naming the owner and severity. "
+            "checklist is an array of objects with owner, action, command and priority. "
+            "Keep identifiers such as httpx, TS2305, ENOSPC and package.json in Latin script. "
+            "Never request secrets or the full raw log. "
+            f"Owner: {workspace['owner']}. Severity: {workspace['severity']}. "
+            f"Collaborators: {', '.join(workspace['collaborators']) or 'none'}. "
+            f"Category: {workspace['category']}. Evidence: {redact_cowork_evidence(workspace['evidence_line'])}."
+        )
+        body = json.dumps(dict(
+            model="sarvam-105b",
+            messages=[{"role": "system", "content": prompt},
+                      {"role": "user", "content": SCRIPTS[workspace["kind"]]["en"]}],
+            max_tokens=700,
+            temperature=0.2,
+            reasoning_effort="low",
+        )).encode()
+        obj = request_json("v2/chat/completions", body, "application/json")
+        raw = obj["choices"][0]["message"]["content"]
+        parsed = parse_cowork_json(raw)
+        if not parsed:
+            raise VoiceError("answer")
+        handoff = parsed["handoff_summary"]
+        escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
+        if lang != "en":
+            handoff = localize_cowork_text(handoff, lang)
+            escalation = localize_cowork_text(escalation, lang)
+        workspace["handoff_summary"] = handoff
+        workspace["escalation_notes"] = escalation
+        if parsed.get("checklist"):
+            merged = []
+            for index, item in enumerate(workspace["checklist"]):
+                live = parsed["checklist"][index] if index < len(parsed["checklist"]) else {}
+                if not isinstance(live, dict):
+                    live = {}
+                merged.append({
+                    **item,
+                    "owner": live.get("owner") or item["owner"],
+                    "action": live.get("action") or item["action"],
+                    "command": live.get("command") or item["command"],
+                    "priority": live.get("priority") or item["priority"],
+                })
+            workspace["checklist"] = merged
+        workspace["mode"] = "live"
+        workspace["privacy"] = "sarvam"
+        workspace["notice"] = (
+            "Cowork used Sarvam 105B"
+            + (" and Mayura Translate" if lang != "en" else "")
+            + " for the team handoff."
+        )
+        return refresh_cowork_markdown(workspace)
+    except (VoiceError, TypeError, KeyError, IndexError, ValueError):
+        workspace["mode"] = "offline"
+        workspace["privacy"] = "local"
+        workspace["notice"] = (
+            "Sarvam Cowork was unavailable, so the reviewed offline handoff was used."
+        )
+        return workspace
+
+
 def prism_diagnose(log, report, lang):
     plan = prism_plan(log, report, lang)
     plan["mode"] = "local"
@@ -991,7 +1211,8 @@ def status_payload():
     live_key = keyed()
     return {"configured": ready, "live": True, "keyed": live_key,
             "languages": list(LANG_KEYS), "mode": "live" if live_key else "offline",
-            "vercel": bool(os.getenv("VERCEL"))}
+            "vercel": bool(os.getenv("VERCEL")),
+            "products": list(PRODUCTS), "product_count": len(PRODUCTS)}
 
 
 def eval_summary():
@@ -1045,6 +1266,21 @@ def dispatch(route, data):
                             data.get("persona", "calm"), bool(data.get("speak")))
     if route == "/prism/diagnose" and set(data) <= {"log", "report", "lang"} and {"log", "lang"} <= set(data):
         return prism_diagnose(data["log"], data.get("report"), data["lang"])
+    if route == "/cowork":
+        allowed = {"log", "text", "lang", "owner", "severity", "collaborators"}
+        if set(data) - allowed:
+            raise ValueError("cowork accepts log or text, lang, owner, severity and collaborators")
+        log = data.get("log")
+        if not isinstance(log, str) or not log.strip():
+            text = data.get("text")
+            if isinstance(text, str) and text.strip():
+                log = text
+            else:
+                raise ValueError("provide a non-empty log or text field")
+        if "lang" not in data or data["lang"] in (None, ""):
+            raise ValueError("lang must be a supported code such as hi or hi-IN")
+        return cowork_incident(log, data["lang"], data.get("owner"),
+                               data.get("severity", "medium"), data.get("collaborators"))
     raise ValueError
 
 

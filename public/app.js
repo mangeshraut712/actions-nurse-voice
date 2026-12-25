@@ -672,7 +672,7 @@ const COMMANDS = {
   typescript: ['npx tsc --noEmit --pretty false','git grep -n TS2305','npm run build'],
   npm: ['npm ci --dry-run','git diff -- package.json package-lock.json','npm ci'],
   disk: ['df -h','du -sh . /tmp','df -h .'],
-  unknown: ['git status --short','git log -1 --oneline']
+  unknown: ['git status --short','git log -1 --oneline','git diff --stat HEAD~1..HEAD']
 };
 const CATEGORIES = {python:'missing-python-module',typescript:'missing-typescript-export',npm:'npm-lockfile-mismatch',disk:'runner-disk-full',unknown:'insufficient-evidence'};
 let agentSession = null, agentAbort = null, studioAudio = null, studioFile = 'ci-postmortem.md';
@@ -955,5 +955,138 @@ $('runPrism').onclick = async () => {
     $('prismNotice').textContent = 'Could not build the remediation plan.';
   }
 };
+const SEVERITY_PRIORITY = {critical:'P0', high:'P1', medium:'P2', low:'P3'};
+const HEADINGS = {python:'Missing Python module', typescript:'Missing TypeScript export', npm:'npm lockfile mismatch', disk:'Runner disk full', unknown:'Unrecognized CI failure'};
+let coworkFile = 'cowork-incident.md';
+function coworkNames(value) {
+  const names = (value || '').split(',').map(item => item.trim()).filter(Boolean);
+  if (names.length > 8) throw Error('collaborators accepts at most 8 names');
+  for (const name of names) {
+    if (name.length > 40) throw Error('collaborator must be a short name');
+  }
+  return names;
+}
+function coworkOwnerName() {
+  const owner = ($('coworkOwner').value || 'on-call').trim() || 'on-call';
+  if (owner.length > 40) throw Error('owner must be a short name');
+  return owner;
+}
+function localCowork() {
+  const kind = result?.kind || diagnoseLocal(currentLog).kind;
+  const lines = currentLog.split(LINE_SPLIT);
+  const line = result?.line || diagnoseLocal(currentLog).line;
+  const evidence = line ? (lines[line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
+  const owner = coworkOwnerName();
+  const severity = $('coworkSeverity').value || 'medium';
+  const collaborators = coworkNames($('coworkCollaborators').value);
+  const assignees = [owner, ...collaborators];
+  const commands = COMMANDS[kind];
+  const checklist = CHECKS[kind].map((action, index) => ({
+    id: 'c'+(index+1),
+    owner: assignees[index % assignees.length],
+    action,
+    command: commands[index] || commands[commands.length-1],
+    priority: index === 0 ? SEVERITY_PRIORITY[severity] : ((severity === 'critical' || severity === 'high') && index === 1 ? 'P1' : 'P2'),
+    status: 'open'
+  }));
+  const handoff = copy.scripts[kind][lang];
+  const roster = collaborators.join(', ') || 'none listed';
+  const heading = HEADINGS[kind];
+  const escalation = 'Escalate to '+owner+' if the next check does not explain '+heading+'. Severity is '+severity+'. Collaborators: '+roster+'. Keep package names, file paths and error codes in Latin script.';
+  const markdown = ['# Cowork incident workspace: '+heading,'','- Product: Sarvam Cowork','- Language: '+(copy.languages[lang]||lang),
+    '- Owner: '+owner,'- Severity: '+severity,'- Collaborators: '+roster,
+    '- Category: '+CATEGORIES[kind],'- Matched evidence: '+(line?('Line '+line+': '+evidence):'No recognized signature.'),
+    '','## Team handoff', handoff,'','## Assigned checklist',
+    ...checklist.map((item,i)=>(i+1)+'. ['+item.priority+'] '+item.owner+': '+item.action+' Verify with `'+item.command+'`.'),
+    '','## Escalation notes', escalation,'','Share this brief with the next teammate. Do not paste secrets or the full raw log.'].join('\n');
+  const brief = {product:'Cowork', kind, lang, language: copy.languages[lang]||lang, owner, severity, collaborators,
+    category: CATEGORIES[kind], evidence_line: evidence, line, checklist, handoff_summary: handoff, escalation_notes: escalation};
+  return {...brief, markdown, brief, filename: 'cowork-incident-'+kind+'-'+lang+'.md', mode:'offline',
+    notice:'Static demo · Cowork workspace stayed on this device.'};
+}
+function renderCowork(data) {
+  $('coworkMeta').hidden = false;
+  $('coworkMeta').replaceChildren(...[
+    data.owner, data.severity, data.language || data.lang, data.mode
+  ].filter(Boolean).map(text => {
+    const chip = document.createElement('span');
+    chip.textContent = text;
+    return chip;
+  }));
+  $('coworkChecklist').replaceChildren(...(data.checklist || []).map(item => {
+    const row = document.createElement('li');
+    row.textContent = '['+item.priority+'] '+item.owner+': '+item.action+' · '+item.command;
+    return row;
+  }));
+  $('coworkHandoff').value = data.handoff_summary || '';
+  $('coworkHandoff').lang = data.lang || lang;
+  $('coworkMarkdown').value = data.markdown || '';
+  $('coworkJson').value = JSON.stringify(data.brief || data, null, 2);
+  coworkFile = data.filename || coworkFile;
+  $('copyCoworkMarkdown').disabled = !$('coworkMarkdown').value;
+  $('copyCoworkJson').disabled = !$('coworkJson').value;
+  $('downloadCowork').disabled = !$('coworkMarkdown').value;
+}
+$('runCowork').onclick = async () => {
+  if (!currentLog.trim()) return $('coworkNotice').textContent = 'Analyze a log first.';
+  $('coworkNotice').textContent = live ? 'Opening Cowork workspace…' : 'Building offline Cowork workspace…';
+  try {
+    const payload = {
+      log: currentLog,
+      lang,
+      owner: coworkOwnerName(),
+      severity: $('coworkSeverity').value,
+      collaborators: coworkNames($('coworkCollaborators').value)
+    };
+    let data;
+    if (live) {
+      const res = await fetch('/api/cowork',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:controller.signal});
+      let body = null;
+      try { body = await res.json(); }
+      catch (parseError) {
+        if (parseError?.name === 'AbortError') throw parseError;
+        body = null;
+      }
+      if (res.status === 400) {
+        $('coworkNotice').textContent = (body && body.error) || 'Invalid Cowork request.';
+        return;
+      }
+      if (!res.ok) throw Error((body && body.error) || 'service');
+      if (!body || typeof body !== 'object' || !Array.isArray(body.checklist)) throw Error('service');
+      data = body;
+    } else {
+      data = localCowork();
+    }
+    renderCowork(data);
+    $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      $('coworkNotice').textContent = 'Cowork request cancelled.';
+      return;
+    }
+    const text = String(error?.message || '');
+    if (/must be|required|accepts|provide a non-empty|at most|12000|cowork accepts|short name/.test(text)) {
+      $('coworkNotice').textContent = text;
+      return;
+    }
+    try {
+      const data = localCowork();
+      renderCowork(data);
+      $('coworkNotice').textContent = 'Live Cowork failed, so the offline workspace was used.';
+    } catch (localError) {
+      $('coworkNotice').textContent = localError?.message || 'Could not build the Cowork workspace.';
+    }
+  }
+};
+$('copyCoworkMarkdown').onclick = async () => {
+  try { await navigator.clipboard.writeText($('coworkMarkdown').value); $('coworkNotice').textContent = 'Markdown brief copied.'; }
+  catch { $('coworkNotice').textContent = 'Copy the Markdown brief from the text box.'; }
+};
+$('copyCoworkJson').onclick = async () => {
+  try { await navigator.clipboard.writeText($('coworkJson').value); $('coworkNotice').textContent = 'JSON brief copied.'; }
+  catch { $('coworkNotice').textContent = 'Copy the JSON brief from the text box.'; }
+};
+$('downloadCowork').onclick = () => downloadText(coworkFile, $('coworkMarkdown').value, 'text/markdown');
 window.addEventListener('pagehide', () => { clearChat(); agentAbort?.abort(); });
 boot();

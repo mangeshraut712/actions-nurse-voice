@@ -66,6 +66,7 @@ COMMANDS = {
     "unknown": [
         "git status --short",
         "git log -1 --oneline",
+        "git diff --stat HEAD~1..HEAD",
     ],
 }
 
@@ -103,6 +104,22 @@ TOKEN_BUDGETS = {
     "voice_agent": 1100,
     "content_studio": 1400,
     "prism": 1600,
+    "cowork": 1800,
+}
+
+SEVERITIES = ("low", "medium", "high", "critical")
+SEVERITY_PRIORITY = {
+    "critical": "P0",
+    "high": "P1",
+    "medium": "P2",
+    "low": "P3",
+}
+HEADINGS = {
+    "python": "Missing Python module",
+    "typescript": "Missing TypeScript export",
+    "npm": "npm lockfile mismatch",
+    "disk": "Runner disk full",
+    "unknown": "Unrecognized CI failure",
 }
 
 
@@ -270,6 +287,136 @@ def voice_agent_reply(kind, lang, question, history=None):
         "mode": "offline",
         "turns": len(history) + 1,
     }
+
+
+def _clean_name(value, field, default=None):
+    if value in (None, ""):
+        if default is None:
+            raise ValueError(f"{field} is required")
+        return default
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a short name")
+    name = " ".join(value.split())
+    if not name or len(name) > 40 or any(ord(char) < 32 for char in name):
+        raise ValueError(f"{field} must be a short name")
+    return name
+
+
+def normalize_collaborators(value):
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        items = [part.strip() for part in value.split(",")]
+    elif isinstance(value, list):
+        items = value
+    else:
+        raise ValueError("collaborators must be a list of names")
+    names = []
+    for item in items:
+        if item in (None, ""):
+            continue
+        names.append(_clean_name(item, "collaborator"))
+        if len(names) > 8:
+            raise ValueError("collaborators accepts at most 8 names")
+    return names
+
+
+def cowork_workspace(log, lang, owner=None, severity="medium", collaborators=None):
+    if lang not in LANGUAGES:
+        raise ValueError("lang must be a supported code such as hi or hi-IN")
+    if not isinstance(log, str) or not log.strip():
+        raise ValueError("provide a non-empty log or text field")
+    if len(log) > 12000:
+        raise ValueError("log must be at most 12000 characters")
+    if severity in (None, ""):
+        severity = "medium"
+    if not isinstance(severity, str) or severity.lower() not in SEVERITIES:
+        raise ValueError("severity must be low, medium, high or critical")
+    severity = severity.lower()
+    owner = _clean_name(owner, "owner", default="on-call")
+    team = normalize_collaborators(collaborators)
+    found = correlate(log)
+    kind = found["kind"]
+    evidence = found["evidence"]
+    line = found["line"]
+    assignees = [owner, *team] or [owner]
+    checklist = []
+    commands = COMMANDS[kind]
+    for index, action in enumerate(CHECKS[kind]):
+        command = commands[index] if index < len(commands) else commands[-1]
+        checklist.append({
+            "id": f"c{index + 1}",
+            "owner": assignees[index % len(assignees)],
+            "action": action,
+            "command": command,
+            "priority": SEVERITY_PRIORITY[severity] if index == 0 else (
+                "P1" if severity in {"critical", "high"} and index == 1 else "P2"
+            ),
+            "status": "open",
+        })
+    heading = HEADINGS[kind]
+    match = f"Line {line}: {evidence}" if line and evidence else "No recognized signature."
+    handoff = SCRIPTS[kind][lang]
+    roster = ", ".join(team) if team else "none listed"
+    escalation = (
+        f"Escalate to {owner} if the next check does not explain {heading}. "
+        f"Severity is {severity}. Collaborators: {roster}. "
+        "Keep package names, file paths and error codes in Latin script."
+    )
+    markdown = "\n".join([
+        f"# Cowork incident workspace: {heading}",
+        "",
+        f"- Product: Sarvam Cowork",
+        f"- Language: {LANGUAGES[lang]}",
+        f"- Owner: {owner}",
+        f"- Severity: {severity}",
+        f"- Collaborators: {roster}",
+        f"- Category: {CATEGORIES[kind]}",
+        f"- Matched evidence: {match}",
+        "",
+        "## Team handoff",
+        handoff,
+        "",
+        "## Assigned checklist",
+        *[
+            f"{index}. [{item['priority']}] {item['owner']}: {item['action']} "
+            f"Verify with `{item['command']}`."
+            for index, item in enumerate(checklist, 1)
+        ],
+        "",
+        "## Escalation notes",
+        escalation,
+        "",
+        "Share this brief with the next teammate. Do not paste secrets or the full raw log.",
+    ])
+    brief = {
+        "product": "Cowork",
+        "kind": kind,
+        "lang": lang,
+        "language": LANGUAGES[lang],
+        "owner": owner,
+        "severity": severity,
+        "collaborators": team,
+        "category": CATEGORIES[kind],
+        "evidence_line": evidence,
+        "line": line,
+        "checklist": checklist,
+        "handoff_summary": handoff,
+        "escalation_notes": escalation,
+    }
+    payload = {
+        **brief,
+        "markdown": markdown,
+        "brief": brief,
+        "filename": f"cowork-incident-{kind}-{lang}.md",
+        "mode": "offline",
+        "privacy": "local",
+    }
+    encoded = json.dumps(payload, ensure_ascii=False)
+    payload["token_estimate"] = estimate_tokens(encoded)
+    payload["token_budget"] = TOKEN_BUDGETS["cowork"]
+    payload["within_budget"] = payload["token_estimate"] <= TOKEN_BUDGETS["cowork"]
+    return payload
 
 
 def local_document_translation(text, source, target):

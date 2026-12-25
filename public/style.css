@@ -40,10 +40,17 @@ textarea{padding:12px;display:block;margin-top:0}
 .hint{color:#536a61;font-size:14px;margin:10px 0}
 .output .hint{color:#b3cec2}
 #report{width:100%;margin:8px 0}
-#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism{margin-top:20px}
-#dictate textarea,#studio textarea,#prism textarea{height:180px}
-#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio{background:#183f34;color:white}
+#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork{margin-top:20px}
+#dictate textarea,#studio textarea,#prism textarea,#cowork textarea{height:180px}
+#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio,#runCowork,#copyCoworkMarkdown,#copyCoworkJson,#downloadCowork{background:#183f34;color:white}
 #transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport{height:auto;min-height:84px}
+#cowork input[type="text"],#cowork select{width:100%}
+#cowork input[type="text"]{font:inherit;border:1px solid #d6e0da;border-radius:10px;color:inherit;background:white;padding:9px 15px;font-weight:550;cursor:text;font-size:15px}
+#cowork #coworkHandoff{height:auto;min-height:84px}
+#coworkChecklist{list-style:none;padding:0;margin:8px 0 0}
+#coworkChecklist li{padding:12px 14px;border-radius:14px;background:#eef5ef;margin:8px 0}
+.cowork-meta{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.cowork-meta span{border-radius:999px;padding:4px 10px;background:#e7efe8;font-size:13px;font-weight:650}
 #agentHistory article{padding:14px;border-radius:14px;background:#eef5ef;margin:10px 0}
 .check{display:flex;align-items:center;gap:8px}
 .check input{width:auto}
