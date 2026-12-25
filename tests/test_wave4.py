@@ -231,6 +231,8 @@ class CoworkWorkspaceTests(unittest.TestCase):
             "github_pat_abcdefghijklmnopqrstuvwxyz",
             "AKIAIOSFODNN7EXAMPLE",
             "https://user:s3cret@example.com/build",
+            "Bearer abc+def/ghi=",
+            "API key: spaced-secret-value",
         ]
         for sample in samples:
             with self.subTest(sample=sample):
@@ -331,6 +333,7 @@ class CoworkUiTests(unittest.TestCase):
         self.assertIn("/api/cowork", app)
         self.assertIn("localCowork", app)
         self.assertIn("AbortError", app)
+        self.assertIn("Cowork request cancelled.", app)
         self.assertIn("res.status === 400", app)
         self.assertIn("#cowork", css)
         self.assertNotIn("button,select,textarea,input{", css)

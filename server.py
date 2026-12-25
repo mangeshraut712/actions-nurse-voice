@@ -1015,8 +1015,8 @@ def localize_cowork_text(text, lang):
 SECRETISH = re.compile(
     r"(?i)("
     r"authorization:\s*bearer\s+\S+"
-    r"|bearer\s+[A-Za-z0-9._\-]+"
-    r"|api[_-]?key\s*[:=]\s*\S+"
+    r"|bearer\s+\S+"
+    r"|api[\s_-]?key\s*[:=]\s*\S+"
     r"|token\s*[:=]\s*\S+"
     r"|password\s*[:=]\s*\S+"
     r"|gh[pousr]_[A-Za-z0-9]{20,}"

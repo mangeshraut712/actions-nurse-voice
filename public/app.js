@@ -1055,7 +1055,10 @@ $('runCowork').onclick = async () => {
     renderCowork(data);
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
-    if (error?.name === 'AbortError') return;
+    if (error?.name === 'AbortError') {
+      $('coworkNotice').textContent = 'Cowork request cancelled.';
+      return;
+    }
     const text = String(error?.message || '');
     if (/must be|required|accepts|provide a non-empty|at most|12000|cowork accepts|short name/.test(text)) {
       $('coworkNotice').textContent = text;
