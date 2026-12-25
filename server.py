@@ -395,7 +395,7 @@ TRANSLATE_SECRETISH = re.compile(
     r"|api[\s_-]?key\s*[:=]\s*\S+"
     r"|password\s*[:=]\s*\S+"
     r"|(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+"
-    r"|token\s*[:=]\s*[A-Za-z0-9._\-+/=]{8,}"
+    r"|token\s*[:=]\s*(?:['\"][^'\"]+['\"]|[A-Za-z0-9._\-+/=]*\d[A-Za-z0-9._\-+/=]*|[A-Za-z0-9._\-+/=]{16,})"
     r"|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
@@ -449,7 +449,7 @@ def translate_text(text, source, target, model="mayura:v1"):
                 "target_language_code": target_code, "model": model}
     parts, held = split_translate_tokens(cleaned)
     live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
-    if len(live_segments) > MAX_LIVE_PROSE_SEGMENTS:
+    if len(live_segments) > MAX_TRANSLATE_PROSE_SEGMENTS:
         raise VoiceError("translate")
     source_seen = None
     started = time.monotonic()
@@ -715,6 +715,7 @@ def diagnose_request(data):
 
 
 MAX_LIVE_PROSE_SEGMENTS = 4
+MAX_TRANSLATE_PROSE_SEGMENTS = 12
 LIVE_SEGMENT_TIMEOUT = 10
 LIVE_TOTAL_TIMEOUT = 15.0
 

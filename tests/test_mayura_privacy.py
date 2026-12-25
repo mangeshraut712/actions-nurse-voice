@@ -240,7 +240,7 @@ class MayuraPrivacyTests(unittest.TestCase):
 
     def test_identifier_heavy_text_still_segments_instead_of_sending_tokens(self):
         seen = []
-        text = "Run pytest on tests/test_app.py because import httpx failed with TS2305."
+        text = "Run pytest on tests/test_app.py because import httpx failed with TS2305 and retry pytest."
 
         def tracking_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
             payload = json.loads(body)
@@ -292,7 +292,7 @@ class MayuraPrivacyTests(unittest.TestCase):
                 )
 
     def test_identifier_heavy_translation_fails_closed_instead_of_fanning_out(self):
-        text = "Run pytest on tests/test_app.py because import httpx failed with TS2305 and retry pytest."
+        text = " ".join(f"check httpx item{index}" for index in range(14))
         with patch("server.request_json") as request:
             with self.assertRaises(server.VoiceError):
                 server.translate_text(text, "en", "hi")
@@ -308,6 +308,20 @@ class MayuraPrivacyTests(unittest.TestCase):
         self.assertEqual(
             server.redact_secrets("token: keep identifiers searchable"),
             "token: keep identifiers searchable",
+        )
+        self.assertEqual(server.redact_secrets("token: required"), "token: required")
+        self.assertEqual(server.redact_secrets("token: identifiers"), "token: identifiers")
+        self.assertEqual(
+            server.redact_secrets('token="supersecretvalue"'),
+            "[REDACTED]",
+        )
+        self.assertEqual(
+            server.redact_secrets("token='supersecretvalue'"),
+            "[REDACTED]",
+        )
+        self.assertEqual(
+            server.redact_secrets('token: "supersecretvalue"'),
+            "[REDACTED]",
         )
         self.assertEqual(
             server.redact_secrets("The bearer token expired during login."),
