@@ -184,6 +184,66 @@ class CoworkWorkspaceTests(unittest.TestCase):
         self.assertEqual(built["checklist"], dispatched["checklist"])
         self.assertEqual(built["handoff_summary"], dispatched["handoff_summary"])
 
+    def test_unknown_checklist_keeps_every_reviewed_check(self):
+        data = cowork_workspace("Process completed with exit code 1.", "en", "on-call", "high", [])
+        self.assertEqual(data["kind"], "unknown")
+        self.assertEqual(len(data["checklist"]), 3)
+        self.assertEqual(data["checklist"][2]["action"], "Do not treat an exit code alone as a root cause.")
+        self.assertTrue(data["checklist"][2]["command"])
+        self.assertEqual(data["checklist"][0]["priority"], "P1")
+        self.assertEqual(data["checklist"][1]["priority"], "P1")
+
+    def test_live_path_sends_english_handoff_and_redacts_secrets(self):
+        seen = {}
+
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            if path == "v2/chat/completions":
+                payload = json.loads(body)
+                seen["user"] = payload["messages"][1]["content"]
+                seen["system"] = payload["messages"][0]["content"]
+                return {"choices": [{"message": {"content": json.dumps({
+                    "handoff_summary": "Keep httpx searchable and compare the installer.",
+                    "escalation_notes": "Escalate to Asha if httpx is still missing.",
+                    "checklist": [
+                        {"owner": "Asha", "action": "Confirm the installer.", "command": "python -m pip show httpx", "priority": "urgent"},
+                        {},
+                        {"owner": "Meera", "action": "Compare the interpreter.", "command": "python -m pytest -q", "priority": "P2"},
+                    ],
+                })}}]}
+            if path == "translate":
+                payload = json.loads(body)
+                return {"translated_text": payload["input"], "source_language_code": "en-IN"}
+            raise AssertionError(path)
+
+        secret_log = "Run pytest\nModuleNotFoundError: No module named 'httpx' Authorization: Bearer leaked-token"
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=fake_request):
+            data = server.dispatch("/api/cowork", {**PAYLOAD, "log": secret_log})
+        self.assertEqual(seen["user"], SCRIPTS["python"]["en"])
+        self.assertNotIn("leaked-token", seen["system"])
+        self.assertIn("[redacted]", seen["system"])
+        self.assertEqual(data["checklist"][0]["priority"], "P1")
+        self.assertEqual(data["checklist"][1]["action"], cowork_workspace(LOG, "hi", "Asha", "high", ["Ravi", "Meera"])["checklist"][1]["action"])
+        self.assertEqual(data["checklist"][2]["action"], "Compare the interpreter.")
+
+    def test_redacts_github_aws_and_credential_urls(self):
+        samples = [
+            "ghp_abcdefghijklmnopqrstuvwxyz1234",
+            "github_pat_abcdefghijklmnopqrstuvwxyz",
+            "AKIAIOSFODNN7EXAMPLE",
+            "https://user:s3cret@example.com/build",
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                redacted = server.redact_cowork_evidence("failed " + sample)
+                self.assertNotIn(sample, redacted)
+                self.assertIn("[redacted]", redacted)
+
+    def test_headings_fallback_for_unknown_kind(self):
+        workspace = cowork_workspace(LOG, "en", "on-call", "medium", [])
+        workspace["kind"] = "mystery"
+        refreshed = server.refresh_cowork_markdown(workspace)
+        self.assertIn("CI incident", refreshed["markdown"])
+
 
 class CoworkHandlerTests(unittest.TestCase):
     def setUp(self):
@@ -270,7 +330,13 @@ class CoworkUiTests(unittest.TestCase):
             self.assertIn(token, root)
         self.assertIn("/api/cowork", app)
         self.assertIn("localCowork", app)
+        self.assertIn("AbortError", app)
+        self.assertIn("res.status === 400", app)
         self.assertIn("#cowork", css)
+        self.assertNotIn("button,select,textarea,input{", css)
+        self.assertIn('#cowork input[type="text"]', css)
+        self.assertIn("#cowork #coworkHandoff", css)
+        self.assertIn('type="text"', html)
         self.assertIn("## Eleven Sarvam capabilities", readme)
         self.assertIn("| Cowork |", readme)
         self.assertIn("`POST /api/cowork`", readme)

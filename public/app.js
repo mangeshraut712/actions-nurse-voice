@@ -956,31 +956,44 @@ $('runPrism').onclick = async () => {
   }
 };
 const SEVERITY_PRIORITY = {critical:'P0', high:'P1', medium:'P2', low:'P3'};
+const HEADINGS = {python:'Missing Python module', typescript:'Missing TypeScript export', npm:'npm lockfile mismatch', disk:'Runner disk full', unknown:'Unrecognized CI failure'};
 let coworkFile = 'cowork-incident.md';
 function coworkNames(value) {
-  return (value || '').split(',').map(item => item.trim()).filter(Boolean).slice(0, 8);
+  const names = (value || '').split(',').map(item => item.trim()).filter(Boolean);
+  if (names.length > 8) throw Error('collaborators accepts at most 8 names');
+  for (const name of names) {
+    if (name.length > 40) throw Error('collaborator must be a short name');
+  }
+  return names;
+}
+function coworkOwnerName() {
+  const owner = ($('coworkOwner').value || 'on-call').trim() || 'on-call';
+  if (owner.length > 40) throw Error('owner must be a short name');
+  return owner;
 }
 function localCowork() {
   const kind = result?.kind || diagnoseLocal(currentLog).kind;
   const lines = currentLog.split(LINE_SPLIT);
   const line = result?.line || diagnoseLocal(currentLog).line;
   const evidence = line ? (lines[line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
-  const owner = ($('coworkOwner').value || 'on-call').trim() || 'on-call';
+  const owner = coworkOwnerName();
   const severity = $('coworkSeverity').value || 'medium';
   const collaborators = coworkNames($('coworkCollaborators').value);
   const assignees = [owner, ...collaborators];
+  const commands = COMMANDS[kind];
   const checklist = CHECKS[kind].map((action, index) => ({
     id: 'c'+(index+1),
     owner: assignees[index % assignees.length],
     action,
-    command: COMMANDS[kind][index] || COMMANDS[kind][0],
-    priority: index === 0 ? SEVERITY_PRIORITY[severity] : 'P2',
+    command: commands[index] || commands[commands.length-1],
+    priority: index === 0 ? SEVERITY_PRIORITY[severity] : ((severity === 'critical' || severity === 'high') && index === 1 ? 'P1' : 'P2'),
     status: 'open'
   }));
   const handoff = copy.scripts[kind][lang];
   const roster = collaborators.join(', ') || 'none listed';
-  const escalation = 'Escalate to '+owner+' if the next check does not explain this failure. Severity is '+severity+'. Collaborators: '+roster+'. Keep package names, file paths and error codes in Latin script.';
-  const markdown = ['# Cowork incident workspace: '+kind,'','- Product: Sarvam Cowork','- Language: '+(copy.languages[lang]||lang),
+  const heading = HEADINGS[kind];
+  const escalation = 'Escalate to '+owner+' if the next check does not explain '+heading+'. Severity is '+severity+'. Collaborators: '+roster+'. Keep package names, file paths and error codes in Latin script.';
+  const markdown = ['# Cowork incident workspace: '+heading,'','- Product: Sarvam Cowork','- Language: '+(copy.languages[lang]||lang),
     '- Owner: '+owner,'- Severity: '+severity,'- Collaborators: '+roster,
     '- Category: '+CATEGORIES[kind],'- Matched evidence: '+(line?('Line '+line+': '+evidence):'No recognized signature.'),
     '','## Team handoff', handoff,'','## Assigned checklist',
@@ -1017,21 +1030,44 @@ function renderCowork(data) {
 $('runCowork').onclick = async () => {
   if (!currentLog.trim()) return $('coworkNotice').textContent = 'Analyze a log first.';
   $('coworkNotice').textContent = live ? 'Opening Cowork workspace…' : 'Building offline Cowork workspace…';
-  const payload = {
-    log: currentLog,
-    lang,
-    owner: $('coworkOwner').value,
-    severity: $('coworkSeverity').value,
-    collaborators: coworkNames($('coworkCollaborators').value)
-  };
   try {
-    const data = live ? await (await post('/api/cowork', payload)).json() : localCowork();
+    const payload = {
+      log: currentLog,
+      lang,
+      owner: coworkOwnerName(),
+      severity: $('coworkSeverity').value,
+      collaborators: coworkNames($('coworkCollaborators').value)
+    };
+    let data;
+    if (live) {
+      const res = await fetch('/api/cowork',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:controller.signal});
+      const body = await res.json();
+      if (res.status === 400) {
+        $('coworkNotice').textContent = body.error || 'Invalid Cowork request.';
+        return;
+      }
+      if (!res.ok) throw Error(body.error || 'service');
+      data = body;
+    } else {
+      data = localCowork();
+    }
     renderCowork(data);
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
-  } catch {
-    const data = localCowork();
-    renderCowork(data);
-    $('coworkNotice').textContent = 'Live Cowork failed, so the offline workspace was used.';
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    const text = String(error?.message || '');
+    if (/must be|required|accepts|provide a non-empty|at most|12000|cowork accepts|short name/.test(text)) {
+      $('coworkNotice').textContent = text;
+      return;
+    }
+    try {
+      const data = localCowork();
+      renderCowork(data);
+      $('coworkNotice').textContent = 'Live Cowork failed, so the offline workspace was used.';
+    } catch (localError) {
+      $('coworkNotice').textContent = localError?.message || 'Could not build the Cowork workspace.';
+    }
   }
 };
 $('copyCoworkMarkdown').onclick = async () => {

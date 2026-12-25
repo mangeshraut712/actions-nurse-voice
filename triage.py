@@ -340,7 +340,9 @@ def cowork_workspace(log, lang, owner=None, severity="medium", collaborators=Non
     line = found["line"]
     assignees = [owner, *team] or [owner]
     checklist = []
-    for index, (action, command) in enumerate(zip(CHECKS[kind], COMMANDS[kind])):
+    commands = COMMANDS[kind]
+    for index, action in enumerate(CHECKS[kind]):
+        command = commands[index] if index < len(commands) else commands[-1]
         checklist.append({
             "id": f"c{index + 1}",
             "owner": assignees[index % len(assignees)],

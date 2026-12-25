@@ -21,7 +21,7 @@ from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers)
 from rules import diagnose
-from triage import (CHECKS, PERSONAS, content_brief, cowork_workspace,
+from triage import (CHECKS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
@@ -984,20 +984,23 @@ def parse_cowork_json(text):
         cleaned = []
         for item in checklist[:6]:
             if not isinstance(item, dict):
+                cleaned.append({})
                 continue
             action = item.get("action")
             command = item.get("command")
             owner = item.get("owner")
             priority = item.get("priority")
+            live_priority = priority.strip().upper() if isinstance(priority, str) else ""
             if not isinstance(action, str) or not action.strip():
+                cleaned.append({})
                 continue
             cleaned.append({
                 "owner": owner.strip()[:40] if isinstance(owner, str) and owner.strip() else None,
                 "action": action.strip()[:240],
                 "command": command.strip()[:120] if isinstance(command, str) and command.strip() else None,
-                "priority": priority.strip()[:8] if isinstance(priority, str) and priority.strip() else None,
+                "priority": live_priority if live_priority in {"P0", "P1", "P2", "P3"} else None,
             })
-        if cleaned:
+        if any(cleaned):
             parsed["checklist"] = cleaned
     return parsed
 
@@ -1009,14 +1012,30 @@ def localize_cowork_text(text, lang):
     return translated["translated_text"]
 
 
+SECRETISH = re.compile(
+    r"(?i)("
+    r"authorization:\s*bearer\s+\S+"
+    r"|bearer\s+[A-Za-z0-9._\-]+"
+    r"|api[_-]?key\s*[:=]\s*\S+"
+    r"|token\s*[:=]\s*\S+"
+    r"|password\s*[:=]\s*\S+"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|aws_secret_access_key\s*[:=]\s*\S+"
+    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
+    r")"
+)
+
+
+def redact_cowork_evidence(text):
+    if not isinstance(text, str) or not text.strip():
+        return "none"
+    return SECRETISH.sub("[redacted]", text.strip())[:240]
+
+
 def refresh_cowork_markdown(workspace):
-    heading = {
-        "python": "Missing Python module",
-        "typescript": "Missing TypeScript export",
-        "npm": "npm lockfile mismatch",
-        "disk": "Runner disk full",
-        "unknown": "Unrecognized CI failure",
-    }[workspace["kind"]]
+    heading = HEADINGS.get(workspace["kind"], "CI incident")
     match = (f"Line {workspace['line']}: {workspace['evidence_line']}"
              if workspace.get("line") and workspace.get("evidence_line")
              else "No recognized signature.")
@@ -1086,12 +1105,12 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             "Never request secrets or the full raw log. "
             f"Owner: {workspace['owner']}. Severity: {workspace['severity']}. "
             f"Collaborators: {', '.join(workspace['collaborators']) or 'none'}. "
-            f"Category: {workspace['category']}. Evidence: {workspace['evidence_line'] or 'none'}."
+            f"Category: {workspace['category']}. Evidence: {redact_cowork_evidence(workspace['evidence_line'])}."
         )
         body = json.dumps(dict(
             model="sarvam-105b",
             messages=[{"role": "system", "content": prompt},
-                      {"role": "user", "content": workspace["handoff_summary"]}],
+                      {"role": "user", "content": SCRIPTS[workspace["kind"]]["en"]}],
             max_tokens=700,
             temperature=0.2,
             reasoning_effort="low",
@@ -1112,6 +1131,8 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             merged = []
             for index, item in enumerate(workspace["checklist"]):
                 live = parsed["checklist"][index] if index < len(parsed["checklist"]) else {}
+                if not isinstance(live, dict):
+                    live = {}
                 merged.append({
                     **item,
                     "owner": live.get("owner") or item["owner"],

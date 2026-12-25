@@ -138,11 +138,11 @@
 <div class="row"><h2 id="coworkTitle">Cowork</h2><button id="runCowork" type="button">Open Cowork workspace</button></div>
 <p class="hint">Sarvam Cowork turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B and Mayura Translate. Offline mode uses the reviewed copybook.</p>
 <label for="coworkOwner">Incident owner</label>
-<input id="coworkOwner" maxlength="40" value="on-call" autocomplete="off">
+<input id="coworkOwner" type="text" maxlength="40" value="on-call" autocomplete="off">
 <label for="coworkSeverity">Severity</label>
 <select id="coworkSeverity"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="critical">Critical</option></select>
 <label for="coworkCollaborators">Collaborators</label>
-<input id="coworkCollaborators" maxlength="200" value="Asha, Ravi" autocomplete="off" placeholder="Comma-separated names">
+<input id="coworkCollaborators" type="text" maxlength="200" value="Asha, Ravi" autocomplete="off" placeholder="Comma-separated names">
 <div id="coworkMeta" class="cowork-meta" hidden></div>
 <label>Assigned checklist</label>
 <ol id="coworkChecklist"></ol>
