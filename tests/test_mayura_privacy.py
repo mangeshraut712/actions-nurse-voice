@@ -327,3 +327,30 @@ class MayuraPrivacyTests(unittest.TestCase):
             server.redact_secrets("The bearer token expired during login."),
             "The bearer token expired during login.",
         )
+        self.assertEqual(server.redact_secrets("token: my_secret_val"), "[REDACTED]")
+        self.assertEqual(server.redact_secrets("token: tok_live_secret"), "[REDACTED]")
+        self.assertEqual(server.redact_secrets("token: abc+def/ghi="), "[REDACTED]")
+        self.assertEqual(server.redact_secrets("token: dGhpc2lzYmFzZTY0"), "[REDACTED]")
+
+    def test_ten_identifier_ci_sentence_translates_without_voice_error(self):
+        identifiers = [
+            "httpx", "pytest", "npm", "tsc", "lodash",
+            "TS2305", "ENOSPC", "package.json", "tests/test_app.py", "src/index.ts",
+        ]
+        text = "Check " + " then ".join(identifiers) + " before retrying the job."
+        seen = []
+
+        def tracking_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            seen.append(payload["input"])
+            for token in identifiers:
+                self.assertNotIn(token, payload["input"])
+            self.assertNotIn("TKN", payload["input"])
+            return {"translated_text": "जाँच करें", "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=tracking_request):
+            data = server.translate_text(text, "en", "hi")
+        self.assertGreaterEqual(len(seen), 5)
+        for token in identifiers:
+            self.assertIn(token, data["translated_text"])
+        self.assertFalse(placeholder_leaked(data["translated_text"]))

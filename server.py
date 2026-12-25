@@ -395,7 +395,7 @@ TRANSLATE_SECRETISH = re.compile(
     r"|api[\s_-]?key\s*[:=]\s*\S+"
     r"|password\s*[:=]\s*\S+"
     r"|(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+"
-    r"|token\s*[:=]\s*(?:['\"][^'\"]+['\"]|[A-Za-z0-9._\-+/=]*\d[A-Za-z0-9._\-+/=]*|[A-Za-z0-9._\-+/=]{16,})"
+    r"|token\s*[:=]\s*(?:['\"][^'\"]+['\"]|[A-Za-z0-9._\-+/=]*[\d_+\/=][A-Za-z0-9._\-+/=]*|[A-Za-z0-9._\-+/=]{16,})"
     r"|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
