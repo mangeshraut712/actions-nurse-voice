@@ -37,10 +37,11 @@ assert(app.includes('ensureDemoAudio'), 'demo must resume AudioContext before pl
 assert(app.includes('await demoCtx.resume()') || app.includes('await demoCtx.resume'), 'AudioContext resume must be awaited');
 assert(app.includes("demoCtx.state !== 'running'"), 'AudioContext must resume from interrupted as well as suspended');
 assert(app.includes('seedPagerAnalysis'), 'failed pager analysis must seed the local pager diagnosis');
-assert(app.includes('beforePager + 1'), 'pager fallback must not cancel a newer analysis');
+assert(app.includes('analysisEpoch'), 'pager fallback must track log-analysis generations separately from language resets');
 assert(app.includes('let demoLang = \'en\', demoAbort = null, demoRun = 0'), 'pager demo must keep a run token');
 assert(app.includes('function pagerDemoSuperseded'), 'superseded demo runs must have a staleness check');
-assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check the analysis version before rendering');
+assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check the analysis generation before rendering');
+assert(!app.includes('version !== pagerVersion'), 'language switches must not look like a newer log analysis');
 assert(app.includes('Demo stopped because another log analysis started.'), 'a stopped demo must clear the in-progress status');
 
 {
@@ -57,40 +58,44 @@ assert(app.includes('Demo stopped because another log analysis started.'), 'a st
   let aborts = 0;
   const context = {
     demoRun: 1,
-    version: 4,
+    analysisEpoch: 4,
     result: null,
     currentLog: 'Run npm run build\nsrc/index.ts(3,10): error TS2305: Module "./api" has no exported member "fetchUser".',
     PAGER_LOG: 'pager',
     diagnoseLocal: () => ({kind: 'python', line: 8}),
     copy: {scripts: {python: {en: 'brief'}}},
-    renderLog: () => { renders += 1; aborts += 1; context.version += 1; },
+    renderLog: () => { renders += 1; aborts += 1; },
   };
   vm.createContext(context);
   vm.runInContext(
     'function pagerDemoCurrent(run){return run===demoRun}' +
-    'function pagerAnalysisCurrent(run, expectedVersion){return pagerDemoCurrent(run)&&version===expectedVersion}' +
+    'function pagerAnalysisCurrent(run, expectedEpoch){return pagerDemoCurrent(run)&&analysisEpoch===expectedEpoch}' +
     seedSource,
     context
   );
-  assert(context.seedPagerAnalysis(1, 3) === false, 'stale pager fallback must refuse a superseded analysis version');
+  assert(context.seedPagerAnalysis(1, 3) === false, 'stale pager fallback must refuse a superseded analysis generation');
   assert(renders === 0 && aborts === 0, 'stale pager fallback must not render or abort the newer controller');
-  context.version = 3;
+  context.analysisEpoch = 3;
   context.result = null;
   context.currentLog = 'Run npm run build\nsrc/index.ts(3,10): error TS2305: Module "./api" has no exported member "fetchUser".';
   assert(context.seedPagerAnalysis(1, 3) === true, 'failed pager analysis must seed even if the previous sample log is still displayed');
   assert(renders === 1, 'current pager fallback should render the pager log once');
   renders = 0;
-  context.version = 3;
+  context.analysisEpoch = 3;
   context.result = {kind: 'typescript'};
   context.currentLog = 'typescript log';
   assert(context.seedPagerAnalysis(1, 3) === false, 'pager fallback must not replace a newer rendered analysis');
   assert(renders === 0, 'pager fallback must not abort a newer rendered analysis');
   renders = 0;
   context.demoRun = 2;
-  context.version = 3;
+  context.analysisEpoch = 3;
   context.result = null;
   assert(context.seedPagerAnalysis(1, 3) === false, 'an older demo run token must not seed');
   assert(renders === 0, 'an older demo run must not touch the DOM');
+  context.demoRun = 1;
+  context.analysisEpoch = 4;
+  assert(context.seedPagerAnalysis(1, 3) === false, 'an in-flight upload generation must block the pager fallback');
+  assert(renders === 0, 'pager fallback must not abort an in-flight upload');
 }
 assert(app.includes("$('log').hidden = false"), 'pager demo must keep the rendered log visible');
 assert(app.includes('const playing = player.play()'), 'manual demo play must start inside the click gesture');

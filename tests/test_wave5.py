@@ -51,7 +51,7 @@ class Wave5UiTests(unittest.TestCase):
         self.assertIn("applyStudioBrief", app)
         self.assertIn("showPagerSample", app)
         self.assertIn("seedPagerAnalysis", app)
-        self.assertIn("beforePager", app)
+        self.assertIn("analysisEpoch", app)
         self.assertIn("demoRun", app)
         self.assertIn("pagerDemoSuperseded", app)
         self.assertIn("pagerAnalysisCurrent", app)
