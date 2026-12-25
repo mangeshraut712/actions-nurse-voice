@@ -157,6 +157,65 @@ class Wave7CoworkReliabilityTests(unittest.TestCase):
         self.assertNotIn("Mayura Translate", data["notice"])
         self.assertNotIn("mayura:v1", data["telemetry"]["model"])
 
+    def test_glue_rescue_requires_allowlist_and_protected_tokens(self):
+        self.assertTrue(server._short_glue_segment("for", alongside_tokens=True))
+        self.assertTrue(server._short_glue_segment(" from ", alongside_tokens=True))
+        self.assertFalse(server._short_glue_segment("for", alongside_tokens=False))
+        self.assertFalse(server._short_glue_segment("ok", alongside_tokens=True))
+        self.assertFalse(server._short_glue_segment("your", alongside_tokens=True))
+        self.assertFalse(server._short_glue_segment("job", alongside_tokens=True))
+
+        def fail_all(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            raise server.VoiceError("translate")
+
+        with patch("server.request_json", side_effect=fail_all):
+            with self.assertRaises(server.VoiceError):
+                server.translate_text("ok", "en", "hi")
+            with self.assertRaises(server.VoiceError):
+                server.translate_text("your", "en", "hi")
+            with self.assertRaises(server.VoiceError):
+                server.translate_text("for", "en", "hi")
+
+        def fail_short_words(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            incoming = payload["input"].strip().lower()
+            if incoming in {"for", "your", "ok", "job"}:
+                raise server.VoiceError("translate")
+            return {"translated_text": "जाँच जारी रखें", "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=fail_short_words):
+            rescued = server.translate_text(HANDOFF, "en", "hi")
+            self.assertIn("for", rescued["translated_text"])
+            self.assertIn("httpx", rescued["translated_text"])
+            with self.assertRaises(server.VoiceError):
+                server.translate_text("your httpx failed", "en", "hi")
+
+    def test_mayura_status_requires_localized_handoff(self):
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            if path == "v2/chat/completions":
+                return {"choices": [{"message": {"content": json.dumps({
+                    "handoff_summary": "Python could not import httpx. Compare the installer.",
+                    "escalation_notes": "Escalate to Asha if httpx is still missing.",
+                })}}]}
+            if path == "translate":
+                payload = json.loads(body)
+                if "Python could not import" in payload["input"] or "Compare the installer" in payload["input"]:
+                    raise server.VoiceError("translate")
+                return {
+                    "translated_text": "अगर समस्या बनी रहे तो Asha को एस्केलेट करें httpx.",
+                    "source_language_code": "en-IN",
+                }
+            raise AssertionError(path)
+
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=fake_request):
+            data = server.cowork_incident(GHA_LOG, "hi-IN", "Asha", "high", ["Ravi"])
+        self.assertEqual(data["mode"], "live")
+        self.assertEqual(data["handoff_summary"], "Python could not import httpx. Compare the installer.")
+        self.assertFalse(data["mayura"])
+        self.assertNotIn("Mayura Translate for the team handoff", data["notice"])
+        self.assertIn("fell back to English", data["notice"])
+        self.assertNotIn("mayura:v1", data["telemetry"]["model"])
+
     def test_long_failed_segment_still_fails_translation(self):
         def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
             payload = json.loads(body)

@@ -479,10 +479,10 @@ def translate_text(text, source, target, model="mayura:v1",
             except VoiceError as exc:
                 if str(exc) == "placeholder" or placeholder_leaked(chunk):
                     raise VoiceError("translate") from None
-                # Only short glue words such as "for" may stay in Latin. A failed
-                # full sentence must still fail the translation instead of leaking
-                # English prose into a response marked as translated.
-                if not _short_glue_segment(chunk):
+                # Only allowlisted connector words beside protected tokens may stay
+                # in Latin. A failed standalone word or full sentence must still
+                # fail the translation instead of leaking English prose.
+                if not _short_glue_segment(chunk, alongside_tokens=bool(held)):
                     raise VoiceError("translate") from None
                 failed_segments += 1
                 converted_parts.append(chunk)
@@ -769,11 +769,17 @@ def _needs_conversion(chunk):
     return any(char.isalpha() for char in chunk)
 
 
-def _short_glue_segment(chunk):
+GLUE_WORDS = frozenset({
+    "for", "in", "of", "to", "on", "at", "by", "or", "and", "the", "a", "an", "from",
+})
+
+
+def _short_glue_segment(chunk, alongside_tokens=False):
+    if not alongside_tokens:
+        return False
     stripped = chunk.strip() if isinstance(chunk, str) else ""
     words = re.findall(r"[A-Za-z]+", stripped)
-    letters = sum(char.isalpha() for char in stripped)
-    return bool(stripped) and letters <= 4 and len(words) <= 1
+    return len(words) == 1 and words[0].lower() in GLUE_WORDS
 
 
 def _convert_prose_segments(text, convert_core, error="transliterate"):
@@ -1332,12 +1338,13 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
         mayura_used = False
+        escalation_ok = False
         if lang != "en":
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
             handoff, handoff_ok = localize_cowork_text(handoff, lang, remaining if remaining > 0 else 1.0)
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
             escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
-            mayura_used = handoff_ok or escalation_ok
+            mayura_used = handoff_ok
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1367,6 +1374,11 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["mayura"] = mayura_used
         if lang != "en" and mayura_used:
             workspace["notice"] = "Cowork used Sarvam 105B and Mayura Translate for the team handoff."
+        elif lang != "en" and escalation_ok:
+            workspace["notice"] = (
+                "Cowork used Sarvam 105B for the team handoff. The team handoff fell back to English; "
+                "Mayura Translate localized the escalation notes."
+            )
         elif lang != "en":
             workspace["notice"] = (
                 "Cowork used Sarvam 105B for the team handoff. Translation was unavailable, "
