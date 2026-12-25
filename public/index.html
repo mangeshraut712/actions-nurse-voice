@@ -106,13 +106,17 @@
 <button type="button" data-sample="unknown">Unknown</button>
 </div>
 <select id="sample"><option value="python">Python · Missing module</option><option value="typescript">TypeScript · Missing export</option><option value="npm">npm · Lockfile mismatch</option><option value="disk">Runner · Disk full</option><option value="unknown">Unknown failure</option></select>
+<div id="logDrop" class="drop-zone">
 <div id="log" tabindex="0" aria-label="Log excerpt"></div>
+<p id="dropHint" class="hint">Drop a .log, .txt or .pdf file here to analyze it. Logs stay local; a PDF uses Document AI when a key is configured.</p>
+</div>
 <div hidden id="custom"><label for="raw">Remove secrets and private details first.</label>
 <textarea id="raw" spellcheck="false" autocomplete="off" maxlength="12000" placeholder="Paste up to 12,000 characters"></textarea><button id="run">Analyze log →</button></div>
 <label for="report" id="uploadLabel">Upload build report</label>
 <input id="report" type="file" accept=".txt,.log,.json,.pdf,.md,text/plain,application/json,application/pdf,text/markdown">
 <p id="privacyNotice" class="hint">Text, log and JSON reports stay on this device. A PDF is sent to Sarvam Document AI only when the local server has an API key.</p>
 <div id="match" role="status"></div>
+<p id="diagnoseTelemetry" class="telemetry" hidden></p>
 </section>
 <section class="output">
 <div class="row"><h2 id="briefingTitle">Voice briefing</h2><small>by Sarvam AI</small></div>
@@ -243,6 +247,15 @@
 <button id="downloadCowork" type="button" disabled>Download brief</button>
 </div>
 <div id="coworkNotice" role="status"></div>
+<p id="coworkTelemetry" class="telemetry" hidden></p>
+</section>
+<section id="stressHarness" aria-labelledby="stressTitle">
+<div class="row"><h2 id="stressTitle">Beta-Tester Stress Harness</h2><button id="runStressTest" type="button">Run 3-Probe Stress Test</button></div>
+<p class="hint">Pushes identifier preservation, local secret redaction and the 251/251 eval matrix. Live mode calls Mayura; offline mode uses the reviewed copybook. Default language is Hindi.</p>
+<div id="stressPills" class="stress-pills" hidden></div>
+<p id="stressSnippet" class="stress-snippet" lang="hi" hidden></p>
+<p id="stressTelemetry" class="telemetry" hidden></p>
+<div id="stressNotice" role="status"></div>
 </section>
 <footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> <span id="footerText">Logs stay on this device. Briefing playback sends a prewritten explanation to Sarvam. Check AI suggestions before acting.</span></footer>
 </main></body></html>

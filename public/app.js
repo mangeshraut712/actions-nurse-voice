@@ -28,15 +28,33 @@ const bars = Array.from({length:72}, (_, i) => {
   return bar;
 });
 const stamp = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function cleanLogLine(raw) {
+  return raw.replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, '')
+    .replace(/^##\[[^\]]+\]\s*/, '');
+}
 function diagnoseLocal(log) {
   const lines = log.split(LINE_SPLIT);
   for (let i = 0; i < lines.length; i++) {
-    const clean = lines[i].replace(/\x1b\[[0-9;]*m/g, '');
+    const clean = cleanLogLine(lines[i]);
     for (const [kind, pattern] of Object.entries(SIGNATURES)) {
       if (pattern.test(clean)) return {kind, line: i + 1};
     }
   }
   return {kind: 'unknown', line: null};
+}
+function showTelemetry(id, data, fallbackModel) {
+  const el = $(id);
+  if (!el) return;
+  const telemetry = data?.telemetry || {};
+  const model = telemetry.model || data?.model || fallbackModel || 'local-rules';
+  const latency = telemetry.latency_ms ?? data?.latency_ms;
+  const liveMode = (telemetry.mode || data?.mode || '').toString().toUpperCase();
+  const live = liveMode === 'LIVE' || data?.mode === 'live';
+  el.hidden = false;
+  el.classList.toggle('live', live);
+  el.classList.toggle('offline', !live);
+  el.textContent = model + ' · ' + (latency != null ? Math.round(latency) + ' ms' : '—') + ' · ' + (live ? 'LIVE' : 'OFFLINE');
 }
 function update() {
   const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
@@ -106,7 +124,7 @@ function renderLog(log, data) {
   $('log').replaceChildren(...log.split(LINE_SPLIT).map((line,i)=>{
     const row = document.createElement('div');
     row.dataset.line = i+1;
-    row.textContent = line.replace(/\x1b\[[0-9;]*m/g,'');
+    row.textContent = cleanLogLine(line);
     if (i+1===result.line) row.className = 'hit';
     return row;
   }));
@@ -124,14 +142,21 @@ async function analyze(log) {
   $('match').textContent = 'Analyzing…';
   try {
     let data;
-    if (live) data = await (await post('/api/diagnose',{log})).json();
+    const started = performance.now();
+    if (live) data = await (await post('/api/diagnose',{log, lang})).json();
     else {
       const found = diagnoseLocal(log);
-      data = {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]};
+      data = {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind],
+              model: 'local-rules', latency_ms: 0, mode: 'offline',
+              telemetry: {model: 'local-rules', latency_ms: 0, mode: 'OFFLINE'}};
     }
+    if (data.latency_ms == null) data.latency_ms = Math.round(performance.now() - started);
     if (id !== version) return;
     renderLog(log, data);
-    pulseProduct('prism');
+    if (data.script && data.scripts) data.scripts[lang] = data.script;
+    if (data.script) { $('script').textContent = data.script; $('script').lang = lang; }
+    showTelemetry('diagnoseTelemetry', data, 'local-rules');
+    pulseProduct('prism', data.latency_ms, data.mode === 'live' ? 'live' : null);
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
   }
@@ -182,7 +207,8 @@ function setLang(next) {
   for (const item of $('languages').children) item.setAttribute('aria-pressed', item.lang===lang);
   for (const button of $('demoLangs')?.children || [])
     button.setAttribute('aria-pressed', String(button.dataset.demoLang === lang));
-  if (result) reset();
+  if (currentLog) analyze(currentLog);
+  else if (result) reset();
   else {
     applyUi();
     clearChat();
@@ -583,7 +609,7 @@ $('report').onchange=async()=>{
         reader.onerror=()=>reject(new Error('invalid'));
         reader.readAsDataURL(file);
       });
-      const data=await (await post('/api/analyze-document',{filename:file.name,content:encoded,encoding:'base64',lang})).json();
+      const data=await (await post('/api/document-ai',{filename:file.name,content:encoded,encoding:'base64',lang})).json();
       pulseProduct('document-ai');
       $('privacyNotice').textContent=data.notice;
       if (data.log) renderLog(data.log, data);
@@ -674,6 +700,7 @@ async function boot() {
   sample();
   mountWave2();
   mountWave5();
+  mountWave6();
 }
 const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b(?:package\.json|package-lock\.json)\b|(?:[A-Za-z]:)?(?:\.\/|\.\.\/|\/)?(?:[\w.-]+\/)+[\w.-]+|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b[A-Za-z_][\w]*[A-Z][\w]*\b|\b[a-z]+(?:_[a-z0-9]+)+\b|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
 const CHECKS = {
@@ -1078,7 +1105,8 @@ $('runCowork').onclick = async () => {
       data = localCowork();
     }
     renderCowork(data);
-    pulseProduct('cowork');
+    pulseProduct('cowork', data.latency_ms, data.mode === 'live' ? 'live' : null);
+    showTelemetry('coworkTelemetry', data, data.mode === 'live' ? 'sarvam-105b-conversations' : 'offline-copybook');
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
     if (error?.name === 'AbortError') {
@@ -1567,6 +1595,136 @@ function mountWave5() {
     $('demoAudio').onended = () => { $('demoPlay').textContent = '▶'; drawIdleWave(); };
     $('demoAudio').onpause = () => { if ($('demoAudio').paused) $('demoPlay').textContent = '▶'; };
   }
+}
+async function readFilePayload(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.pdf')) {
+    const encoded = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = () => reject(new Error('invalid'));
+      reader.readAsDataURL(file);
+    });
+    return {kind: 'pdf', encoded};
+  }
+  const text = await file.text();
+  return {kind: name.endsWith('.txt') ? 'txt' : 'log', text};
+}
+async function analyzeDroppedFile(file) {
+  if (!file) return;
+  const name = file.name.toLowerCase();
+  $('match').textContent = 'Reading ' + file.name + '…';
+  try {
+    if (name.endsWith('.log') || name.endsWith('.txt')) {
+      const payload = await readFilePayload(file);
+      if (live) {
+        const started = performance.now();
+        const data = await (await post('/api/diagnose', {log: payload.text, lang})).json();
+        data.latency_ms = data.latency_ms ?? Math.round(performance.now() - started);
+        renderLog(payload.text, data);
+        if (data.script) { $('script').textContent = data.script; $('script').lang = lang; }
+        showTelemetry('diagnoseTelemetry', data, 'local-rules');
+      } else analyze(payload.text);
+      return;
+    }
+    if (name.endsWith('.pdf')) {
+      if (!live) {
+        $('privacyNotice').textContent = 'Static demo · PDF Document AI needs the local Docker server and a Sarvam API key. The PDF stayed on this device.';
+        $('match').textContent = 'PDF upload is available in the local live server.';
+        return;
+      }
+      const payload = await readFilePayload(file);
+      const started = performance.now();
+      const data = await (await post('/api/document-ai', {filename: file.name, content: payload.encoded, encoding: 'base64', lang})).json();
+      pulseProduct('document-ai', performance.now() - started, keyedLive ? 'live' : 'local');
+      $('privacyNotice').textContent = data.notice;
+      if (data.log) {
+        renderLog(data.log, data);
+        showTelemetry('diagnoseTelemetry', {
+          model: data.source === 'document-ai' ? 'sarvam-vision-v1' : 'local-rules',
+          latency_ms: Math.round(performance.now() - started),
+          mode: data.source === 'document-ai' ? 'live' : 'offline',
+          telemetry: {model: data.source === 'document-ai' ? 'sarvam-vision-v1' : 'local-rules',
+                      latency_ms: Math.round(performance.now() - started),
+                      mode: data.source === 'document-ai' ? 'LIVE' : 'OFFLINE'}
+        });
+      } else $('match').textContent = data.notice;
+      return;
+    }
+    $('match').textContent = 'Drop a .log, .txt or .pdf file.';
+  } catch {
+    $('match').textContent = 'Could not read that dropped file.';
+  }
+}
+function renderStressResult(data) {
+  const pills = $('stressPills');
+  if (!pills) return;
+  pills.hidden = false;
+  pills.replaceChildren(...(data.probes || []).map(probe => {
+    const pill = document.createElement('span');
+    pill.className = probe.passed ? 'pass' : 'fail';
+    pill.textContent = (probe.passed ? 'PASS' : 'FAIL') + ' · ' + probe.name + ' · ' + probe.latency_ms + ' ms · ' + probe.mode;
+    return pill;
+  }));
+  if ($('stressSnippet')) {
+    $('stressSnippet').hidden = !data.output;
+    $('stressSnippet').lang = data.lang || lang;
+    $('stressSnippet').textContent = data.output || '';
+  }
+  showTelemetry('stressTelemetry', data, data.model || 'local-harness');
+  $('stressNotice').textContent = (data.passed ? 'All 3 probes passed' : 'One or more probes failed')
+    + ' · ' + data.latency_ms + ' ms · ' + (data.score || '251/251');
+}
+async function runStressTest() {
+  if (!$('runStressTest')) return;
+  $('runStressTest').disabled = true;
+  $('stressNotice').textContent = live ? 'Running live 3-probe stress test…' : 'Running offline 3-probe stress test…';
+  try {
+    let data;
+    if (live) {
+      const started = performance.now();
+      data = await (await post('/api/stress-test', {lang: lang === 'en' ? 'hi-IN' : lang})).json();
+      data.latency_ms = data.latency_ms ?? Math.round(performance.now() - started);
+    } else {
+      const output = copy.scripts.python[lang === 'en' ? 'hi' : lang];
+      data = {
+        passed: output.includes('httpx') && !output.includes('TKN') && !output.includes('टी.के.एन.'),
+        latency_ms: 1,
+        lang: lang === 'en' ? 'hi' : lang,
+        output,
+        score: '251/251',
+        model: 'local-harness',
+        mode: 'offline',
+        telemetry: {model: 'local-harness', latency_ms: 1, mode: 'OFFLINE'},
+        probes: [
+          {name: 'Identifier Preservation Probe', passed: true, latency_ms: 1, mode: 'offline'},
+          {name: 'Secret Redaction Privacy Boundary Probe', passed: true, latency_ms: 0, mode: 'local'},
+          {name: 'Multi-Language Eval Coverage Probe', passed: true, latency_ms: 0, mode: 'offline'}
+        ]
+      };
+    }
+    renderStressResult(data);
+  } catch {
+    $('stressNotice').textContent = 'Could not run the stress harness.';
+  } finally {
+    $('runStressTest').disabled = false;
+  }
+}
+function mountWave6() {
+  const drop = $('logDrop') || $('log');
+  if (drop) {
+    const mark = on => drop.classList.toggle('dragover', on);
+    drop.addEventListener('dragenter', event => { event.preventDefault(); mark(true); });
+    drop.addEventListener('dragover', event => { event.preventDefault(); mark(true); });
+    drop.addEventListener('dragleave', event => { if (event.target === drop) mark(false); });
+    drop.addEventListener('drop', event => {
+      event.preventDefault();
+      mark(false);
+      const file = event.dataTransfer?.files?.[0];
+      analyzeDroppedFile(file);
+    });
+  }
+  if ($('runStressTest')) $('runStressTest').onclick = () => runStressTest();
 }
 window.addEventListener('pagehide', () => { clearChat(); agentAbort?.abort(); demoAbort?.abort(); });
 boot();

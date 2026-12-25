@@ -92,7 +92,18 @@ textarea{padding:12px;display:block;margin-top:0}
 .hint{color:#536a61;font-size:14px;margin:10px 0}
 .output .hint{color:#b3cec2}
 #report{width:100%;margin:8px 0}
-#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork{margin-top:20px}
+#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork,#stressHarness{margin-top:20px}
+.drop-zone{position:relative}
+.drop-zone.dragover{outline:3px dashed #59acdf;outline-offset:4px;border-radius:16px}
+.telemetry{display:inline-flex;align-items:center;gap:8px;margin:10px 0 0;padding:5px 10px;border-radius:999px;background:#e7efe8;color:#1d4a3c;font-size:12px;font-weight:700}
+.telemetry.live{background:#d9f5c8;color:#184d2d}
+.telemetry.offline{background:#efe6d6;color:#6a4a16}
+.stress-pills{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.stress-pills span{border-radius:999px;padding:5px 10px;background:#e7efe8;font-size:13px;font-weight:650}
+.stress-pills span.pass{background:#d9f5c8;color:#184d2d}
+.stress-pills span.fail{background:#ffebe4;color:#99341d}
+.stress-snippet{margin:12px 0 0;padding:12px 14px;border-radius:14px;background:#eef5ef;color:#15372f;font-size:16px;line-height:1.5}
+#runStressTest{background:#183f34;color:white}
 #dictate textarea,#studio textarea,#prism textarea,#cowork textarea{height:180px}
 #copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio,#runCowork,#copyCoworkMarkdown,#copyCoworkJson,#downloadCowork{background:#183f34;color:white}
 #transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport{height:auto;min-height:84px}

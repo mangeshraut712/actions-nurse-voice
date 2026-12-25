@@ -9,9 +9,23 @@ SIGNATURES = {
 }
 
 
+GHA_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+"
+)
+GHA_COMMAND = re.compile(r"^##\[[^\]]+\]\s*")
+
+
+def clean_log_line(raw):
+    """Strip ANSI, GitHub Actions timestamps and ##[group]/##[error] markers."""
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+    clean = GHA_TIMESTAMP.sub("", clean)
+    clean = GHA_COMMAND.sub("", clean)
+    return clean
+
+
 def diagnose(log):
     for line, raw in enumerate(log.splitlines(), 1):
-        clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        clean = clean_log_line(raw)
         for kind, pattern in SIGNATURES.items():
             if re.search(pattern, clean, re.I):
                 return kind, line

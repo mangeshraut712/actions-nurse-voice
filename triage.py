@@ -4,7 +4,7 @@ import re
 
 from copybook import LANGUAGES, SCRIPTS
 from indic import indic_to_latin, latin_to_indic, protect_tokens, restore_tokens
-from rules import diagnose
+from rules import clean_log_line, diagnose
 
 CATEGORIES = {
     "python": "missing-python-module",
@@ -136,7 +136,7 @@ def evidence_line(log, line):
     rows = log.splitlines()
     if not 1 <= line <= len(rows):
         return None
-    return re.sub(r"\x1b\[[0-9;]*m", "", rows[line - 1]).strip()
+    return clean_log_line(rows[line - 1]).strip()
 
 
 def correlate(log, report=None):
