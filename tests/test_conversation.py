@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import server
+from copybook import LANGUAGES
 
 
 class ConversationTests(unittest.TestCase):
@@ -68,7 +69,7 @@ class ConversationTests(unittest.TestCase):
 
     def test_transcription_contract(self):
         self.request.return_value = {"transcript": " नमस्कार "}
-        for lang in ("en","hi","mr"):
+        for lang in LANGUAGES:
             for header in (b"RIFF0000WAVE", b"\x1aE\xdf\xa3", b"0000ftyp"):
                 raw = header + bytes(50)
                 data = dict(lang=lang, audio=base64.b64encode(raw).decode())
@@ -95,3 +96,13 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(server.api_key(), "test-only")
             with self.assertRaisesRegex(server.VoiceError, "setup"):
                 server.settings()
+
+    def test_system_prompt_preserves_latin_identifiers(self):
+        server.dispatch("/api/ask", {**self.payload, "lang": "ta"})
+        body = json.loads(self.request.call_args.args[1])
+        prompt = body["messages"][0]["content"]
+        self.assertIn("Latin script", prompt)
+        self.assertIn("httpx", prompt)
+        self.assertIn("TS2305", prompt)
+        self.assertIn("Tamil", prompt)
+        self.assertEqual(body["model"], "sarvam-105b-conversations")

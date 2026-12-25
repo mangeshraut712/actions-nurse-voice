@@ -25,9 +25,17 @@ label{display:block;font-size:14px;margin:20px 0 7px}select,textarea{width:100%}
 textarea{padding:12px;display:block;margin-top:0}
 #run{background:#183f34;color:white}
 .output small,.meta,h3{color:#b3cec2}
-#languages{background:#092e27;border-radius:13px;gap:4px;padding:5px;margin:24px 0 30px}
+#languages{background:#092e27;border-radius:13px;gap:4px;padding:5px;margin:24px 0 16px;flex-wrap:wrap}
 .output button{background:none;border:none}
-#languages button{flex:1;padding:10px 4px;font-size:16px}
+#languages button{flex:1 1 18%;padding:10px 4px;font-size:15px;min-width:4.6em}
+.tools{justify-content:flex-start;margin:0 0 18px}
+.tools button{background:#0d332c;border:1px solid #598075;color:#f5fff9}
+.hint{color:#536a61;font-size:14px;margin:10px 0}
+.output .hint{color:#b3cec2}
+#report{width:100%;margin:8px 0}
+#dictate{margin-top:20px}
+#dictate textarea{height:180px}
+#copyNote,#dictateSend{background:#183f34;color:white}
 #languages [aria-pressed=true]{background:#f0f9eb;color:#123b31}
 #play{background:#c1fa8e;color:#113b33;border-radius:50%;width:60px;height:60px;font-size:24px;flex:none;padding:0}
 #play:disabled{opacity:.6;cursor:wait}
