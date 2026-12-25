@@ -1223,7 +1223,7 @@ async function ensureDemoAudio() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
   demoCtx = demoCtx || new Ctx();
-  if (demoCtx.state === 'suspended') await demoCtx.resume();
+  if (demoCtx.state !== 'running' && demoCtx.state !== 'closed') await demoCtx.resume();
   return demoCtx;
 }
 async function startWaveform(audioEl) {
@@ -1297,7 +1297,13 @@ function showPagerSample() {
   if ($('sampleChips')) $('sampleChips').hidden = false;
   markSampleChip('python');
   $('custom').hidden = true;
+  $('log').hidden = false;
   $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
+}
+function seedPagerAnalysis() {
+  if (result && currentLog === PAGER_LOG) return;
+  const found = diagnoseLocal(PAGER_LOG);
+  renderLog(PAGER_LOG, {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]});
 }
 function prepareDemoCowork() {
   $('coworkOwner').value = 'on-call';
@@ -1350,6 +1356,7 @@ async function runPagerDemo() {
     notice('Listen · Saaras and Dictate standing by for the pager clip.');
     await analyze(PAGER_LOG);
     if (signal.aborted) return;
+    if (!result) seedPagerAnalysis();
     let diagnosis = result;
     if (live) {
       try {
@@ -1543,8 +1550,10 @@ function mountWave5() {
     if (!player.src) return;
     if (!player.paused) { player.pause(); $('demoPlay').textContent = '▶'; return; }
     pauseAll();
-    await startWaveform(player);
-    try { await player.play(); $('demoPlay').textContent = 'Ⅱ'; } catch {}
+    const playing = player.play();
+    startWaveform(player);
+    try { await playing; $('demoPlay').textContent = 'Ⅱ'; }
+    catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
   };
   if ($('demoAudio')) {
     $('demoAudio').onplay = () => { audio.pause(); answerAudio?.pause(); preview.pause(); $('dictatePreview')?.pause(); };
