@@ -153,6 +153,22 @@ class Wave7CoworkReliabilityTests(unittest.TestCase):
         self.assertIn("httpx", data["handoff_summary"])
         self.assertIn("httpx", data["escalation_notes"])
         self.assertEqual(data["privacy"], "sarvam")
+        self.assertFalse(data["mayura"])
+        self.assertNotIn("Mayura Translate", data["notice"])
+        self.assertNotIn("mayura:v1", data["telemetry"]["model"])
+
+    def test_long_failed_segment_still_fails_translation(self):
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            if "missing Python dependency" in payload["input"] or "indicating" in payload["input"]:
+                raise server.VoiceError("translate")
+            if payload["input"].strip() == "for":
+                raise server.VoiceError("translate")
+            return {"translated_text": "सीआई जॉब विफल रहा।", "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=fake_request):
+            with self.assertRaises(server.VoiceError):
+                server.translate_text(HANDOFF, "en", "hi")
 
     def test_parse_cowork_json_extracts_balanced_object_from_prose(self):
         parsed = server.parse_cowork_json(

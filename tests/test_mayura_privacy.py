@@ -189,6 +189,7 @@ class MayuraPrivacyTests(unittest.TestCase):
             })
         self.assertEqual(data["mode"], "live")
         self.assertEqual(data["handoff_summary"], HANDOFF)
+        self.assertNotIn("Mayura Translate", data["notice"])
         assert_clean_translation(self, data["handoff_summary"])
         self.assertNotIn(DOTTED_HI, data["markdown"])
 

@@ -33,6 +33,11 @@ assert(app.includes('function recordModelCall'), 'session telemetry recorder mis
 assert(app.includes('function renderFieldReport'), 'field report renderer missing');
 assert(app.includes('function diagnosisHandoffMarkdown'), 'handoff markdown builder missing');
 assert(app.includes('function redactHandoff'), 'handoff redaction missing');
+assert(app.includes('password'), 'handoff redaction must cover password assignments');
+assert(app.includes('clearCoworkExport'), 'stale cowork export must be cleared');
+assert(app.includes("recordModelCall('sarvam-m', null, 'listed')"), 'sarvam-m must not be marked live by the stress harness');
+assert(app.includes("recordModelCall('mayura:v1', translated.ms, 'LIVE')"), 'pager demo must record Mayura telemetry');
+assert(app.includes("recordModelCall('bulbul:v3', spokenRes.ms, 'LIVE')"), 'pager demo must record Bulbul telemetry');
 assert(app.includes("downloadText(coworkFile"), 'markdown download missing');
 assert(css.includes('.telemetry-matrix'), 'telemetry matrix style missing');
 assert(css.includes('.field-report'), 'field report style missing');

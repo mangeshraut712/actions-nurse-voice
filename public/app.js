@@ -129,6 +129,7 @@ function reset() {
   clearChat();
   briefingPending = false;
   version++;
+  clearCoworkExport();
   controller?.abort();
   controller = new AbortController();
   audio.pause();
@@ -912,12 +913,30 @@ function downloadText(name, text, type) {
 function redactHandoff(text) {
   return String(text || '')
     .replace(/authorization:\s*bearer\s+\S+/ig, 'Authorization: Bearer [REDACTED]')
-    .replace(/\bbearer\s+[A-Za-z0-9._\-+/=]{16,}/ig, 'Bearer [REDACTED]')
+    .replace(/\bbearer\s+\S+/ig, 'Bearer [REDACTED]')
+    .replace(/\bapi[\s_-]?key\s*[:=]\s*\S+/ig, 'api_key=[REDACTED]')
+    .replace(/\b(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+/ig, 'token=[REDACTED]')
+    .replace(/\btoken\s*[:=]\s*\S+/ig, 'token=[REDACTED]')
+    .replace(/\bpassword\s*[:=]\s*\S+/ig, 'password=[REDACTED]')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED]')
+    .replace(/\baws_secret_access_key\s*[:=]\s*\S+/ig, 'aws_secret_access_key=[REDACTED]')
     .replace(/https?:\/\/[^/\s]+:[^@/\s]+@[^\s]+/g, '[REDACTED]');
 }
+let coworkExport = null;
+function clearCoworkExport() {
+  coworkExport = null;
+  if ($('coworkMarkdown')) $('coworkMarkdown').value = '';
+  if ($('coworkJson')) $('coworkJson').value = '';
+  if ($('coworkHandoff')) $('coworkHandoff').value = '';
+  if ($('copyCoworkMarkdown')) $('copyCoworkMarkdown').disabled = true;
+  if ($('copyCoworkJson')) $('copyCoworkJson').disabled = true;
+  if ($('downloadCowork')) $('downloadCowork').disabled = true;
+}
 function diagnosisHandoffMarkdown() {
-  if ($('coworkMarkdown')?.value) return redactHandoff($('coworkMarkdown').value);
+  if (coworkExport && coworkExport.log === currentLog && coworkExport.lang === lang && coworkExport.markdown) {
+    return redactHandoff(coworkExport.markdown);
+  }
   if (!result) return '';
   const lines = currentLog.split(LINE_SPLIT);
   const evidence = result.line ? cleanLogLine(lines[result.line-1] || '') : 'No recognized signature.';
@@ -949,7 +968,7 @@ async function copyHandoffMarkdown() {
     if (notice) notice.textContent = 'Handoff Markdown copied.';
   } catch {
     const notice = $('handoffNotice') || $('coworkNotice') || $('match');
-    if (notice) notice.textContent = 'Copy the Markdown brief from the text box.';
+    if (notice) notice.textContent = 'Could not copy the handoff Markdown.';
   }
 }
 function downloadHandoffMarkdown() {
@@ -1162,6 +1181,7 @@ function renderCowork(data) {
   $('coworkHandoff').lang = data.lang || lang;
   $('coworkMarkdown').value = data.markdown || '';
   $('coworkJson').value = JSON.stringify(data.brief || data, null, 2);
+  coworkExport = {log: currentLog, lang: data.lang || lang, markdown: data.markdown || ''};
   coworkFile = data.filename || coworkFile;
   $('copyCoworkMarkdown').disabled = !$('coworkMarkdown').value;
   $('copyCoworkJson').disabled = !$('coworkJson').value;
@@ -1203,7 +1223,10 @@ $('runCowork').onclick = async () => {
     pulseProduct('cowork', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
     showTelemetry('coworkTelemetry', data, data.mode === 'live' ? 'sarvam-105b-conversations' : 'offline-copybook');
     recordModelCall('sarvam-105b-conversations', data.latency_ms, data.mode === 'live' ? 'LIVE' : 'OFFLINE');
-    if ((data.lang || lang) !== 'en') recordModelCall('mayura:v1', data.latency_ms, data.mode === 'live' ? 'LIVE' : 'OFFLINE');
+    if ((data.lang || lang) !== 'en') {
+      const mayuraLive = data.mode === 'live' && (data.mayura === true || String(data.telemetry?.model || data.model || '').includes('mayura'));
+      recordModelCall('mayura:v1', data.latency_ms, mayuraLive ? 'LIVE' : 'OFFLINE');
+    }
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
     if (error?.name === 'AbortError') {
@@ -1231,7 +1254,7 @@ $('copyCoworkMarkdown').onclick = async () => {
   catch { $('coworkNotice').textContent = 'Copy the Markdown brief from the text box.'; }
 };
 $('copyCoworkJson').onclick = async () => {
-  try { await navigator.clipboard.writeText($('coworkJson').value); $('coworkNotice').textContent = 'JSON brief copied.'; }
+  try { await navigator.clipboard.writeText(redactHandoff($('coworkJson').value)); $('coworkNotice').textContent = 'JSON brief copied.'; }
   catch { $('coworkNotice').textContent = 'Copy the JSON brief from the text box.'; }
 };
 $('downloadCowork').onclick = () => downloadText(coworkFile, redactHandoff($('coworkMarkdown').value), 'text/markdown');
@@ -1567,9 +1590,11 @@ async function runPagerDemo() {
           const translated = await timed('translate', () => demoFetch('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}, signal).then(r => r.json()));
           spoken = translated.value.translated_text || spoken;
           pulseProduct('mayura', translated.ms, 'live');
+          recordModelCall('mayura:v1', translated.ms, 'LIVE');
         } catch {
           liveFallbacks += 1;
           pulseProduct('mayura', null, 'fallback');
+          recordModelCall('mayura:v1', null, 'OFFLINE');
         }
       } else pulseProduct('mayura', null, live ? 'local' : 'offline');
     } else pulseProduct('mayura', null, keyedLive ? 'ready' : (live ? 'local' : 'offline'));
@@ -1580,6 +1605,7 @@ async function runPagerDemo() {
       try {
         const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
         pulseProduct('bulbul', spokenRes.ms, 'live');
+        recordModelCall('bulbul:v3', spokenRes.ms, 'LIVE');
         const blob = await spokenRes.value.blob();
         await playDemoAudio(URL.createObjectURL(blob));
         played = true;
@@ -1628,7 +1654,10 @@ async function runPagerDemo() {
         if (coworkMode !== 'live') liveFallbacks += 1;
         pulseProduct('cowork', cowork.ms, coworkMode);
         recordModelCall('sarvam-105b-conversations', cowork.ms, cowork.value.mode === 'live' ? 'LIVE' : 'OFFLINE');
-        if ((cowork.value.lang || demoLang) !== 'en') recordModelCall('mayura:v1', cowork.ms, cowork.value.mode === 'live' ? 'LIVE' : 'OFFLINE');
+        if ((cowork.value.lang || demoLang) !== 'en') {
+          const mayuraLive = cowork.value.mode === 'live' && (cowork.value.mayura === true || String(cowork.value.telemetry?.model || cowork.value.model || '').includes('mayura'));
+          recordModelCall('mayura:v1', cowork.ms, mayuraLive ? 'LIVE' : 'OFFLINE');
+        }
         $('coworkNotice').textContent = cowork.value.notice || ('Cowork workspace · '+cowork.value.mode);
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
@@ -1774,7 +1803,7 @@ function renderStressResult(data) {
   showTelemetry('stressTelemetry', data, data.model || 'local-harness');
   const ident = (data.probes || [])[0];
   if (ident) recordModelCall('mayura:v1', ident.latency_ms, ident.mode === 'live' ? 'LIVE' : 'OFFLINE');
-  recordModelCall('sarvam-m', data.latency_ms, data.mode === 'live' ? 'LIVE' : 'OFFLINE');
+  recordModelCall('sarvam-m', null, 'listed');
   $('stressNotice').textContent = (data.passed ? 'All 3 probes passed' : 'One or more probes failed')
     + ' · ' + data.latency_ms + ' ms · ' + (data.score || '251/251');
 }

@@ -479,9 +479,11 @@ def translate_text(text, source, target, model="mayura:v1",
             except VoiceError as exc:
                 if str(exc) == "placeholder" or placeholder_leaked(chunk):
                     raise VoiceError("translate") from None
-                # Short glue words such as "for" between Latin identifiers can make
-                # Mayura fail. Keep that fragment and continue so one hiccup does
-                # not discard the rest of a valid translation.
+                # Only short glue words such as "for" may stay in Latin. A failed
+                # full sentence must still fail the translation instead of leaking
+                # English prose into a response marked as translated.
+                if not _short_glue_segment(chunk):
+                    raise VoiceError("translate") from None
                 failed_segments += 1
                 converted_parts.append(chunk)
                 continue
@@ -765,6 +767,13 @@ COWORK_TOTAL_TIMEOUT = TRANSLATE_TOTAL_TIMEOUT
 
 def _needs_conversion(chunk):
     return any(char.isalpha() for char in chunk)
+
+
+def _short_glue_segment(chunk):
+    stripped = chunk.strip() if isinstance(chunk, str) else ""
+    words = re.findall(r"[A-Za-z]+", stripped)
+    letters = sum(char.isalpha() for char in stripped)
+    return bool(stripped) and letters <= 4 and len(words) <= 1
 
 
 def _convert_prose_segments(text, convert_core, error="transliterate"):
@@ -1187,7 +1196,7 @@ def parse_cowork_json(text):
 
 def localize_cowork_text(text, lang, remaining=None):
     if lang == "en" or not isinstance(text, str) or not text.strip():
-        return text
+        return text, False
     original = text.strip()
     budget = COWORK_TOTAL_TIMEOUT if remaining is None else max(1.0, float(remaining))
     try:
@@ -1198,10 +1207,10 @@ def localize_cowork_text(text, lang, remaining=None):
         )
         localized = translated.get("translated_text") if isinstance(translated, dict) else None
         if not isinstance(localized, str) or not localized.strip() or placeholder_leaked(localized):
-            return original
-        return localized
+            return original, False
+        return localized, True
     except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
-        return original
+        return original, False
 
 
 def redact_cowork_evidence(text):
@@ -1322,11 +1331,13 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             raise VoiceError("answer")
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
+        mayura_used = False
         if lang != "en":
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
-            handoff = localize_cowork_text(handoff, lang, remaining if remaining > 0 else 1.0)
+            handoff, handoff_ok = localize_cowork_text(handoff, lang, remaining if remaining > 0 else 1.0)
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
-            escalation = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
+            escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
+            mayura_used = handoff_ok or escalation_ok
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1353,16 +1364,21 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["mode"] = "live"
         workspace["privacy"] = "sarvam"
         workspace["model"] = "sarvam-105b-conversations"
-        workspace["notice"] = (
-            "Cowork used Sarvam 105B"
-            + (" and Mayura Translate" if lang != "en" else "")
-            + " for the team handoff."
-        )
+        workspace["mayura"] = mayura_used
+        if lang != "en" and mayura_used:
+            workspace["notice"] = "Cowork used Sarvam 105B and Mayura Translate for the team handoff."
+        elif lang != "en":
+            workspace["notice"] = (
+                "Cowork used Sarvam 105B for the team handoff. Translation was unavailable, "
+                "so the English live handoff was kept."
+            )
+        else:
+            workspace["notice"] = "Cowork used Sarvam 105B for the team handoff."
         workspace = refresh_cowork_markdown(workspace)
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
         workspace["telemetry"] = telemetry_payload(
-            "sarvam-105b-conversations" + ("+mayura:v1" if lang != "en" else ""),
+            "sarvam-105b-conversations" + ("+mayura:v1" if mayura_used else ""),
             latency, True,
         )
         return workspace
