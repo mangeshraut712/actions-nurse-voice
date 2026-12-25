@@ -19,7 +19,7 @@ from pathlib import Path
 from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, UI, public_copy
 from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
-                   restore_tokens as indic_restore, split_identifiers)
+                   restore_tokens as indic_restore, split_identifiers, split_translate_tokens)
 from rules import diagnose
 from triage import (CHECKS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
@@ -373,6 +373,69 @@ def detect_language(text):
             "supported": lang in LANGUAGES}
 
 
+SECRETISH = re.compile(
+    r"(?i)("
+    r"authorization:\s*bearer\s+\S+"
+    r"|bearer\s+\S+"
+    r"|api[\s_-]?key\s*[:=]\s*\S+"
+    r"|token\s*[:=]\s*\S+"
+    r"|password\s*[:=]\s*\S+"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|aws_secret_access_key\s*[:=]\s*\S+"
+    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
+    r")"
+)
+REDACTED = "[REDACTED]"
+TRANSLATE_SECRETISH = re.compile(
+    r"(?i)("
+    r"authorization:\s*bearer\s+\S+"
+    r"|bearer\s+[A-Za-z0-9._\-+/=]{16,}"
+    r"|api[\s_-]?key\s*[:=]\s*\S+"
+    r"|password\s*[:=]\s*\S+"
+    r"|(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+"
+    r"|token\s*[:=]\s*(?:['\"][^'\"]+['\"]|[A-Za-z0-9._\-+/=]*[\d_+\/=][A-Za-z0-9._\-+/=]*|[A-Za-z0-9._\-+/=]{16,})"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|aws_secret_access_key\s*[:=]\s*\S+"
+    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
+    r")"
+)
+
+
+def redact_secrets(text):
+    if not isinstance(text, str):
+        return text
+    return TRANSLATE_SECRETISH.sub(REDACTED, text)
+
+
+def _translate_mayura_input(text, source_code, target_code, model, timeout=45):
+    if not text or placeholder_leaked(text):
+        raise VoiceError("translate")
+    payload = {"input": text, "source_language_code": source_code,
+               "target_language_code": target_code, "model": model,
+               "mode": "formal", "numerals_format": "international"}
+    obj = request_json("translate", json.dumps(payload).encode(), "application/json",
+                       timeout=timeout)
+    translated = obj.get("translated_text") if isinstance(obj, dict) else None
+    if not isinstance(translated, str) or not translated.strip():
+        raise VoiceError("translate")
+    if placeholder_leaked(translated):
+        raise VoiceError("translate")
+    source_seen = obj.get("source_language_code") if isinstance(obj, dict) else None
+    return translated.strip(), source_seen
+
+
+def _ensure_held_tokens(text, held):
+    restored = text
+    for token in held:
+        if token not in restored:
+            restored = restored.rstrip() + " " + token
+    return restored
+
+
 def translate_text(text, source, target, model="mayura:v1"):
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
         raise ValueError
@@ -380,22 +443,44 @@ def translate_text(text, source, target, model="mayura:v1"):
         raise ValueError
     source_code = lang_code(source, allow_auto=True)
     target_code = lang_code(target)
+    cleaned = redact_secrets(text.strip())
     if source_code == target_code:
-        return {"translated_text": text.strip(), "source_language_code": source_code,
+        return {"translated_text": cleaned, "source_language_code": source_code,
                 "target_language_code": target_code, "model": model}
-    masked, held = protect_tokens(text.strip())
-    payload = {"input": masked, "source_language_code": source_code,
-               "target_language_code": target_code, "model": model,
-               "mode": "formal", "numerals_format": "international"}
-    obj = request_json("translate", json.dumps(payload).encode(), "application/json")
-    translated = obj.get("translated_text") if isinstance(obj, dict) else None
-    if not isinstance(translated, str) or not translated.strip():
+    parts, held = split_translate_tokens(cleaned)
+    live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
+    if len(live_segments) > MAX_TRANSLATE_PROSE_SEGMENTS:
         raise VoiceError("translate")
-    restored = indic_restore(translated, held)
+    source_seen = None
+    started = time.monotonic()
+    if not live_segments:
+        restored = cleaned
+    else:
+        converted_parts = []
+        for kind, chunk in parts:
+            if kind == "id" or not _needs_conversion(chunk):
+                converted_parts.append(chunk)
+                continue
+            remaining = TRANSLATE_TOTAL_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 0:
+                raise VoiceError("translate")
+            lead = chunk[:len(chunk) - len(chunk.lstrip())]
+            trail = chunk[len(chunk.rstrip()):]
+            translated, seen = _translate_mayura_input(
+                chunk.strip(), source_code, target_code, model,
+                timeout=min(LIVE_SEGMENT_TIMEOUT, remaining),
+            )
+            if source_seen is None and isinstance(seen, str) and seen.strip() and seen != "auto":
+                source_seen = seen
+            converted_parts.append(lead + translated + trail)
+        restored = "".join(converted_parts)
+        restored = _ensure_held_tokens(restored, held)
+    restored = re.sub(r"\s+", " ", restored).strip()
     if placeholder_leaked(restored):
         raise VoiceError("translate")
-    return {"translated_text": restored, "source_language_code": obj.get("source_language_code", source_code),
-            "target_language_code": target_code, "model": model, "preserved": held}
+    identifiers = [token for token in held if not token.startswith("[")]
+    return {"translated_text": restored, "source_language_code": source_seen or source_code,
+            "target_language_code": target_code, "model": model, "preserved": identifiers}
 
 
 def speech_translate(audio, ext):
@@ -630,8 +715,10 @@ def diagnose_request(data):
 
 
 MAX_LIVE_PROSE_SEGMENTS = 4
+MAX_TRANSLATE_PROSE_SEGMENTS = 12
 LIVE_SEGMENT_TIMEOUT = 10
 LIVE_TOTAL_TIMEOUT = 15.0
+TRANSLATE_TOTAL_TIMEOUT = 45.0
 
 
 def _needs_conversion(chunk):
@@ -1010,22 +1097,6 @@ def localize_cowork_text(text, lang):
         return text
     translated = translate_text(text[:1000], "en", lang, "mayura:v1")
     return translated["translated_text"]
-
-
-SECRETISH = re.compile(
-    r"(?i)("
-    r"authorization:\s*bearer\s+\S+"
-    r"|bearer\s+\S+"
-    r"|api[\s_-]?key\s*[:=]\s*\S+"
-    r"|token\s*[:=]\s*\S+"
-    r"|password\s*[:=]\s*\S+"
-    r"|gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|AKIA[0-9A-Z]{16}"
-    r"|aws_secret_access_key\s*[:=]\s*\S+"
-    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
-    r")"
-)
 
 
 def redact_cowork_evidence(text):

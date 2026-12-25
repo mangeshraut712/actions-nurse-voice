@@ -125,7 +125,7 @@ class CoworkWorkspaceTests(unittest.TestCase):
                 payload = json.loads(body)
                 self.assertEqual(payload["model"], "mayura:v1")
                 self.assertEqual(payload["target_language_code"], "hi-IN")
-                self.assertIn("TKN", payload["input"])
+                self.assertNotIn("TKN", payload["input"])
                 self.assertNotIn("httpx", payload["input"])
                 return {"translated_text": payload["input"].replace(
                     "Python could not import", "पायथन इम्पोर्ट नहीं कर सका"
@@ -138,7 +138,7 @@ class CoworkWorkspaceTests(unittest.TestCase):
             data = server.dispatch("/api/cowork", PAYLOAD)
         paths = [call.args[0] for call in request.call_args_list]
         self.assertEqual(paths[0], "v2/chat/completions")
-        self.assertEqual(paths.count("translate"), 2)
+        self.assertGreaterEqual(paths.count("translate"), 2)
         self.assertEqual(data["mode"], "live")
         self.assertEqual(data["privacy"], "sarvam")
         self.assertIn("httpx", data["handoff_summary"])
