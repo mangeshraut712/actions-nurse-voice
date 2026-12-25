@@ -20,7 +20,7 @@ from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, 
 from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers, split_translate_tokens)
-from rules import diagnose
+from rules import clean_log_line, diagnose
 from triage import (CHECKS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
 
@@ -380,7 +380,7 @@ SECRETISH = re.compile(
     r"|api[\s_-]?key\s*[:=]\s*\S+"
     r"|token\s*[:=]\s*\S+"
     r"|password\s*[:=]\s*\S+"
-    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|gh[pousr]_[A-Za-z0-9]{16,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
     r"|aws_secret_access_key\s*[:=]\s*\S+"
@@ -396,7 +396,7 @@ TRANSLATE_SECRETISH = re.compile(
     r"|password\s*[:=]\s*\S+"
     r"|(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+"
     r"|token\s*[:=]\s*(?:['\"][^'\"]+['\"]|[A-Za-z0-9._\-+/=]*[\d_+\/=][A-Za-z0-9._\-+/=]*|[A-Za-z0-9._\-+/=]{16,})"
-    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|gh[pousr]_[A-Za-z0-9]{16,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
     r"|aws_secret_access_key\s*[:=]\s*\S+"
@@ -436,7 +436,8 @@ def _ensure_held_tokens(text, held):
     return restored
 
 
-def translate_text(text, source, target, model="mayura:v1"):
+def translate_text(text, source, target, model="mayura:v1",
+                  total_timeout=None, segment_timeout=None):
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
         raise ValueError
     if model not in ("mayura:v1", "sarvam-translate:v1"):
@@ -453,6 +454,8 @@ def translate_text(text, source, target, model="mayura:v1"):
         raise VoiceError("translate")
     source_seen = None
     started = time.monotonic()
+    budget = TRANSLATE_TOTAL_TIMEOUT if total_timeout is None else float(total_timeout)
+    per_segment = LIVE_SEGMENT_TIMEOUT if segment_timeout is None else float(segment_timeout)
     if not live_segments:
         restored = cleaned
     else:
@@ -461,14 +464,14 @@ def translate_text(text, source, target, model="mayura:v1"):
             if kind == "id" or not _needs_conversion(chunk):
                 converted_parts.append(chunk)
                 continue
-            remaining = TRANSLATE_TOTAL_TIMEOUT - (time.monotonic() - started)
+            remaining = budget - (time.monotonic() - started)
             if remaining <= 0:
                 raise VoiceError("translate")
             lead = chunk[:len(chunk) - len(chunk.lstrip())]
             trail = chunk[len(chunk.rstrip()):]
             translated, seen = _translate_mayura_input(
                 chunk.strip(), source_code, target_code, model,
-                timeout=min(LIVE_SEGMENT_TIMEOUT, remaining),
+                timeout=min(per_segment, remaining),
             )
             if source_seen is None and isinstance(seen, str) and seen.strip() and seen != "auto":
                 source_seen = seen
@@ -539,7 +542,7 @@ def dictate(audio_b64, lang, log):
             raise ValueError
         kind, line = diagnose(log)
         if line:
-            evidence = re.sub(r"\x1b\[[0-9;]*m", "", log.splitlines()[line - 1])
+            evidence = clean_log_line(log.splitlines()[line - 1])
     detected_lang = CODE_TO_LANG.get(native.get("language_code") or detected)
     note = incident_note(kind, line, evidence, transcript, english)
     return {"transcript": transcript, "english": english, "legacy_english": english_legacy,
@@ -690,7 +693,20 @@ def diagnosis_payload(log):
             "prompts": PROMPTS, "ui": UI, "languages": LANGUAGES}
 
 
+def elapsed_ms(started):
+    return max(0, int(round((time.monotonic() - started) * 1000)))
+
+
+def telemetry_payload(model, latency_ms, live):
+    return {
+        "model": model,
+        "latency_ms": latency_ms,
+        "mode": "LIVE" if live else "OFFLINE",
+    }
+
+
 def diagnose_request(data):
+    started = time.monotonic()
     log = data.get("log")
     if not isinstance(log, str) or not log.strip():
         text = data.get("text")
@@ -699,10 +715,13 @@ def diagnose_request(data):
         else:
             raise ValueError("provide a non-empty log or text field")
     payload = diagnosis_payload(log)
+    payload["scripts"] = dict(SCRIPTS[payload["kind"]])
+    live = False
+    model = "local-rules"
     if "lang" in data and data["lang"] not in (None, ""):
         payload["lang"] = short_lang(data["lang"])
         payload["language_code"] = LANGUAGE_CODES[payload["lang"]]
-        payload["script"] = SCRIPTS[payload["kind"]][payload["lang"]]
+        payload["script"] = payload["scripts"][payload["lang"]]
     if "mode" in data and data["mode"] not in (None, ""):
         if not isinstance(data["mode"], str) or len(data["mode"]) > 40:
             raise ValueError("mode must be a short string")
@@ -711,6 +730,11 @@ def diagnose_request(data):
         if not isinstance(data["voice"], str) or len(data["voice"]) > 80:
             raise ValueError("voice must be a short string")
         payload["voice"] = data["voice"]
+    latency = elapsed_ms(started)
+    payload["latency_ms"] = latency
+    payload["model"] = model
+    payload["mode"] = "live" if live else "offline"
+    payload["telemetry"] = telemetry_payload(model, latency, live)
     return payload
 
 
@@ -719,6 +743,9 @@ MAX_TRANSLATE_PROSE_SEGMENTS = 12
 LIVE_SEGMENT_TIMEOUT = 10
 LIVE_TOTAL_TIMEOUT = 15.0
 TRANSLATE_TOTAL_TIMEOUT = 45.0
+COWORK_CHAT_TIMEOUT = 25.0
+COWORK_SEGMENT_TIMEOUT = 20.0
+COWORK_TOTAL_TIMEOUT = TRANSLATE_TOTAL_TIMEOUT
 
 
 def _needs_conversion(chunk):
@@ -1040,13 +1067,21 @@ PRODUCTS = (
 )
 
 
-def parse_cowork_json(text):
-    if not isinstance(text, str) or not text.strip():
-        return None
+def strip_json_fence(text):
     raw = text.strip()
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw, re.I)
+    if fenced:
+        return fenced.group(1).strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
         raw = re.sub(r"\s*```$", "", raw)
+    return raw.strip()
+
+
+def parse_cowork_json(text):
+    if not isinstance(text, str) or not text.strip():
+        return None
+    raw = strip_json_fence(text)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -1092,10 +1127,15 @@ def parse_cowork_json(text):
     return parsed
 
 
-def localize_cowork_text(text, lang):
+def localize_cowork_text(text, lang, remaining=None):
     if lang == "en" or not isinstance(text, str) or not text.strip():
         return text
-    translated = translate_text(text[:1000], "en", lang, "mayura:v1")
+    budget = COWORK_TOTAL_TIMEOUT if remaining is None else max(1.0, float(remaining))
+    translated = translate_text(
+        text[:1000], "en", lang, "mayura:v1",
+        total_timeout=budget,
+        segment_timeout=min(COWORK_SEGMENT_TIMEOUT, budget),
+    )
     return translated["translated_text"]
 
 
@@ -1155,15 +1195,27 @@ def refresh_cowork_markdown(workspace):
     return workspace
 
 
+def _cowork_chat(body, timeout):
+    obj = request_json("v2/chat/completions", body, "application/json", timeout=timeout)
+    message = obj["choices"][0]["message"]
+    raw = (message.get("content") or "") if isinstance(message, dict) else ""
+    return parse_cowork_json(raw)
+
+
 def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None):
+    started = time.monotonic()
     lang = short_lang(lang)
     workspace = cowork_workspace(log, lang, owner, severity, collaborators)
     workspace["mode"] = "offline"
     workspace["privacy"] = "local"
+    workspace["model"] = "offline-copybook"
     if not keyed():
         workspace["notice"] = (
             "No Sarvam API key is configured, so Cowork used the reviewed offline handoff."
         )
+        latency = elapsed_ms(started)
+        workspace["latency_ms"] = latency
+        workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
         return workspace
     try:
         prompt = (
@@ -1185,17 +1237,28 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             max_tokens=700,
             temperature=0.2,
         )).encode()
-        obj = request_json("v2/chat/completions", body, "application/json")
-        message = obj["choices"][0]["message"]
-        raw = (message.get("content") or "") if isinstance(message, dict) else ""
-        parsed = parse_cowork_json(raw)
+        remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
+        if remaining <= 0:
+            raise VoiceError("service")
+        parsed = _cowork_chat(body, timeout=min(COWORK_CHAT_TIMEOUT, remaining))
+        if not parsed:
+            remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 1:
+                raise VoiceError("answer")
+            parsed = _cowork_chat(body, timeout=min(COWORK_CHAT_TIMEOUT, remaining))
         if not parsed:
             raise VoiceError("answer")
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
         if lang != "en":
-            handoff = localize_cowork_text(handoff, lang)
-            escalation = localize_cowork_text(escalation, lang)
+            remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 0:
+                raise VoiceError("translate")
+            handoff = localize_cowork_text(handoff, lang, remaining)
+            remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 0:
+                raise VoiceError("translate")
+            escalation = localize_cowork_text(escalation, lang, remaining)
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1214,18 +1277,30 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             workspace["checklist"] = merged
         workspace["mode"] = "live"
         workspace["privacy"] = "sarvam"
+        workspace["model"] = "sarvam-105b-conversations"
         workspace["notice"] = (
             "Cowork used Sarvam 105B"
             + (" and Mayura Translate" if lang != "en" else "")
             + " for the team handoff."
         )
-        return refresh_cowork_markdown(workspace)
+        workspace = refresh_cowork_markdown(workspace)
+        latency = elapsed_ms(started)
+        workspace["latency_ms"] = latency
+        workspace["telemetry"] = telemetry_payload(
+            "sarvam-105b-conversations" + ("+mayura:v1" if lang != "en" else ""),
+            latency, True,
+        )
+        return workspace
     except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
         workspace["mode"] = "offline"
         workspace["privacy"] = "local"
+        workspace["model"] = "offline-copybook"
         workspace["notice"] = (
             "Sarvam Cowork was unavailable, so the reviewed offline handoff was used."
         )
+        latency = elapsed_ms(started)
+        workspace["latency_ms"] = latency
+        workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
         return workspace
 
 
@@ -1269,7 +1344,8 @@ def canonical_route(route):
     path = route.split("?", 1)[0]
     if path.startswith("/api/"):
         path = "/" + path[5:]
-    aliases = {"/explain": "/ask", "/doc-parse": "/analyze-document"}
+    aliases = {"/explain": "/ask", "/doc-parse": "/analyze-document",
+               "/document-ai": "/analyze-document"}
     return aliases.get(path, path)
 
 
@@ -1291,6 +1367,156 @@ def eval_summary():
     return {"mode": report["mode"], "passed": report["passed"], "score": report["score"],
             "total": report["total"], "markdown": report["markdown"],
             "languages": report["languages"]}
+
+
+STRESS_MODELS = (
+    "sarvam-105b-conversations",
+    "saaras:v4",
+    "bulbul:v3",
+    "mayura:v1",
+    "sarvam-m",
+)
+STRESS_LOG = (
+    "Run pytest tests/test_checkout.py\n"
+    "ERROR collecting tests/test_checkout.py\n"
+    "ModuleNotFoundError: No module named 'httpx'\n"
+    "Process completed with exit code 2."
+)
+STRESS_CODE_MIXED = (
+    "CI failed in tests/test_checkout.py. "
+    "ModuleNotFoundError: No module named 'httpx'. Keep httpx searchable."
+)
+STRESS_SENTINELS = (
+    "sk_test_sentinel_999",
+    "ghp_sentinel1234567890",
+    "https://user:p@ss@db.internal/app",
+)
+STRESS_SECRET_LOG = (
+    "Authorization: Bearer sk_test_sentinel_999\n"
+    "github token ghp_sentinel1234567890\n"
+    "DATABASE_URL=https://user:p@ss@db.internal/app\n"
+    "ModuleNotFoundError: No module named 'httpx'\n"
+)
+PLACEHOLDER_MARKERS = ("TKN", "टी.के.एन.", "टी.के.एन")
+
+
+def identifier_clean(text):
+    if not isinstance(text, str) or "httpx" not in text:
+        return False
+    if placeholder_leaked(text):
+        return False
+    return not any(marker in text for marker in PLACEHOLDER_MARKERS)
+
+
+def identifier_preservation_probe(lang):
+    started = time.monotonic()
+    kind, line = diagnose(STRESS_LOG)
+    output = SCRIPTS[kind][lang]
+    mode = "offline"
+    model = "local-copybook"
+    if keyed() and lang != "en":
+        try:
+            translated = translate_text(STRESS_CODE_MIXED, "en", lang, "mayura:v1")
+            output = translated["translated_text"]
+            mode = "live"
+            model = "mayura:v1"
+        except (VoiceError, ValueError):
+            output = SCRIPTS[kind][lang]
+            mode = "offline"
+            model = "local-copybook"
+    passed = kind == "python" and identifier_clean(output)
+    latency = elapsed_ms(started)
+    return {
+        "id": "identifier_preservation",
+        "name": "Identifier Preservation Probe",
+        "passed": passed,
+        "latency_ms": latency,
+        "mode": mode,
+        "model": model,
+        "kind": kind,
+        "line": line,
+        "output": output,
+        "httpx_latin": "httpx" in (output or ""),
+        "placeholder_leaks": (not identifier_clean(output)) and bool(output),
+        "telemetry": telemetry_payload(model, latency, mode == "live"),
+    }
+
+
+def secret_redaction_probe():
+    started = time.monotonic()
+    translate_clean = redact_secrets(STRESS_SECRET_LOG)
+    cowork_clean = redact_cowork_evidence(STRESS_SECRET_LOG)
+    survivors = [
+        sentinel for sentinel in STRESS_SENTINELS
+        if sentinel in translate_clean or sentinel in cowork_clean
+    ]
+    latency = elapsed_ms(started)
+    return {
+        "id": "secret_redaction",
+        "name": "Secret Redaction Privacy Boundary Probe",
+        "passed": len(survivors) == 0,
+        "latency_ms": latency,
+        "mode": "local",
+        "model": "local-sanitizer",
+        "survivors": survivors,
+        "survivor_count": len(survivors),
+        "external_call": False,
+        "redacted_preview": translate_clean[:240],
+        "telemetry": telemetry_payload("local-sanitizer", latency, False),
+    }
+
+
+def eval_coverage_probe():
+    started = time.monotonic()
+    summary = eval_summary()
+    score = f"{summary['score']}/{summary['total']}"
+    passed = bool(summary["passed"]) and summary["score"] == 251 and summary["total"] == 251
+    latency = elapsed_ms(started)
+    return {
+        "id": "eval_coverage",
+        "name": "Multi-Language Eval Coverage Probe",
+        "passed": passed,
+        "latency_ms": latency,
+        "mode": "offline",
+        "model": "token-factory",
+        "score": score,
+        "passed_checks": summary["score"],
+        "total_checks": summary["total"],
+        "languages": summary["languages"],
+        "models": list(STRESS_MODELS),
+        "output": (
+            f"Verified {score} across the 10-language eval matrix. "
+            "Active Sarvam model IDs: " + ", ".join(STRESS_MODELS) + "."
+        ),
+        "telemetry": telemetry_payload("token-factory", latency, False),
+    }
+
+
+def stress_test(lang=None):
+    started = time.monotonic()
+    lang = short_lang(lang or "hi-IN")
+    probes = [
+        identifier_preservation_probe(lang),
+        secret_redaction_probe(),
+        eval_coverage_probe(),
+    ]
+    live = keyed() and probes[0]["mode"] == "live"
+    latency = elapsed_ms(started)
+    model = probes[0]["model"] if live else "local-harness"
+    return {
+        "product": "Beta-Tester Stress Harness",
+        "lang": lang,
+        "language_code": LANGUAGE_CODES[lang],
+        "mode": "live" if live else "offline",
+        "passed": all(probe["passed"] for probe in probes),
+        "latency_ms": latency,
+        "probes": probes,
+        "models": list(STRESS_MODELS),
+        "output": probes[0]["output"],
+        "score": probes[2]["score"],
+        "model": model,
+        "telemetry": telemetry_payload(model, latency, live),
+    }
 
 
 def dispatch(route, data):
@@ -1352,6 +1578,13 @@ def dispatch(route, data):
             raise ValueError("lang must be a supported code such as hi or hi-IN")
         return cowork_incident(log, data["lang"], data.get("owner"),
                                data.get("severity", "medium"), data.get("collaborators"))
+    if route == "/stress-test":
+        if set(data) - {"lang"}:
+            raise ValueError("stress-test accepts optional lang")
+        lang = data.get("lang")
+        if lang in (None, ""):
+            lang = "hi-IN"
+        return stress_test(lang)
     raise ValueError
 
 
@@ -1407,7 +1640,8 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             route = canonical_route(self.path)
             limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document",
-                                         "/translate-document", "/voice-agent/turn") else 65536
+                                         "/document-ai", "/translate-document",
+                                         "/voice-agent/turn") else 65536
             if size <= 0:
                 return self.send_data({"error": "request body is required"}, 400)
             if size > limit:

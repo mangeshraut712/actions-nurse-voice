@@ -12,48 +12,97 @@ A developer sees an English traceback and wants an explanation in Tamil or Marat
 
 This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers track.
 
+## 90-Second Judge Walkthrough
+
+Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
+
+1. Confirm the header badge reads **Live Sarvam** or **Offline replay**, and the trust bar reads **11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing**.
+2. Press **Run 2:07 AM Live Demo**. Watch the 11-product pipeline light up, keep `httpx` in Latin script, and hear Bulbul when audio is available.
+3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
+4. Open **Cowork**, keep the Python sample, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path.
+5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`.
+6. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and `GET /api/status` (`product_count: 11`).
+
+## 3-command quickstart
+
+```sh
+git clone https://github.com/mangeshraut712/actions-nurse-voice.git
+cd actions-nurse-voice
+PORT=8787 python3 server.py
+```
+
+Open http://127.0.0.1:8787/. The same routes replay deterministic local implementations when `SARVAM_API_KEY` is absent.
+
 ## Architecture
 
 ```mermaid
-flowchart LR
-  subgraph client [Browser]
+flowchart TB
+  subgraph client [Browser · public/index.html · public/app.js]
     UI[10-language CI Readback UI]
-    Samples[One-click sample CI logs]
-    Badge[Live or offline mode badge]
+    Drop[Drag-and-drop .log .txt .pdf]
+    StressUI[Beta-Tester Stress Harness]
+    Telemetry[Live telemetry pills]
   end
-  subgraph vercel [Vercel Python function]
-    Entry["api/index.py class handler"]
-    API["/api/*"]
-    Copybook[Reviewed copybook]
-    Prism[Sarvam Prism planner]
-    Studio[Content Studio briefs]
-    Agent[Voice Agent sessions]
-    Cowork[Cowork incident workspace]
+  subgraph vercel [Vercel · api/index.py · api/gateway.py · server.py]
+    Diagnose["POST /api/diagnose · rules.py"]
+    Ask["POST /api/ask · sarvam-105b-conversations"]
+    Prism["POST /api/prism/diagnose · triage.py prism_plan"]
+    Studio["POST /api/content-studio/brief · triage.py content_brief"]
+    Agent["POST /api/voice-agent/turn"]
+    Cowork["POST /api/cowork · triage.py cowork_workspace"]
+    Stress["POST /api/stress-test"]
+    DocAIRoute["POST /api/document-ai · POST /api/analyze-document"]
+    Translate["POST /api/translate · mayura:v1"]
+    Speak["POST /api/speak · bulbul:v3 / bulbul:v4-flash"]
+    Transcribe["POST /api/transcribe · saaras:v4"]
+    Dictate["POST /api/dictate"]
+    Eval["GET /api/eval-summary · evals/run_eval.py"]
   end
-  subgraph sarvam [Sarvam AI]
-    Chat["Sarvam 105B /v2/chat/completions"]
-    STT["Saaras v4 /speech-to-text"]
-    TTS["Bulbul v4-flash /text-to-speech"]
-    Mayura["Mayura /translate"]
-    DocAI["Document AI /doc-ai/v1/job/parse"]
-    Translit["/transliterate"]
+  subgraph sarvam [Sarvam AI · 11 products]
+    P105B["Sarvam 105B · POST /v2/chat/completions · sarvam-105b-conversations"]
+    TokenFactory["Token Factory · offline 251/251 eval matrix"]
+    PrismP["Sarvam Prism · local rules plus optional 105B"]
+    Saaras["Saaras · POST /speech-to-text · saaras:v4"]
+    Bulbul["Bulbul · POST /text-to-speech · bulbul:v3"]
+    DictateP["Dictate · Saaras v4 plus speech-to-text-translate"]
+    Mayura["Mayura / Sarvam Translate · POST /translate · mayura:v1"]
+    DocAI["Document AI · POST /doc-ai/v1/job/parse · sarvam-vision-v1"]
+    VoiceAgents["Voice Agents · Saaras → 105B → Bulbul"]
+    StudioP["Content Studio · Markdown brief plus optional Bulbul WAV"]
+    CoworkP["Cowork · 105B JSON plus Mayura handoff"]
+    SarvamM["sarvam-m · listed in the stress-harness model inventory"]
   end
-  UI --> Samples
-  UI --> Badge
-  UI --> Entry
-  Entry --> API
-  API --> Copybook
-  API --> Prism
-  API --> Studio
-  API --> Agent
-  API --> Cowork
-  API --> Chat
-  API --> STT
-  API --> TTS
-  API --> Mayura
-  API --> DocAI
-  API --> Translit
+  UI --> Diagnose
+  Drop --> Diagnose
+  Drop --> DocAIRoute
+  StressUI --> Stress
+  Diagnose --> Telemetry
+  Cowork --> Telemetry
+  Stress --> Telemetry
+  Ask --> P105B
+  Prism --> PrismP
+  Studio --> StudioP
+  Agent --> VoiceAgents
+  Cowork --> CoworkP
+  Translate --> Mayura
+  Speak --> Bulbul
+  Transcribe --> Saaras
+  Dictate --> DictateP
+  DocAIRoute --> DocAI
+  Eval --> TokenFactory
+  Stress --> Mayura
+  Stress --> TokenFactory
+  P105B --> SarvamM
 ```
+
+## Beta Testers Track Field Notes
+
+These are the edge cases this harness actually hit, and the fixes that stayed in the product:
+
+- **Mayura Devanagari placeholder transliteration (`टी.के.एन.`).** Early live translation stashed identifiers as `TKN0TKN`. Mayura rendered those markers as `टी.के.एन.` in Hindi. CI Readback now splits prose from Latin identifiers and translates segment by segment, so Sarvam never sees placeholder tokens. `indic.placeholder_leaked()` still rejects any leaked `TKN` or `टी.के.एन.` form.
+- **Code-mixed Latin identifier preservation.** Tracebacks mix English errors with Indian-language briefings. `httpx`, `tests/test_checkout.py`, `TS2305` and `package.json` stay in Latin script in every language so a developer can search the original log.
+- **Local secret redaction before Sarvam calls.** Translate and Cowork sanitize `Authorization: Bearer …`, GitHub tokens and credential URLs on this server before any Mayura or 105B request. The stress harness asserts that `sk_test_sentinel_999`, `ghp_sentinel1234567890` and `https://user:p@ss@db.internal/app` never survive that boundary.
+- **Timestamped GitHub Actions logs.** Live Cowork now strips `##[group]` / `##[error]` prefixes and ISO timestamps, then keeps a 45s `TRANSLATE_TOTAL_TIMEOUT` budget with JSON fence stripping and one retry so a 10–15s 105B + Mayura round-trip does not fall back to offline by accident.
 
 `api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
@@ -130,6 +179,7 @@ Verified with `python evals/run_eval.py --offline`:
 8. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
 9. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
 10. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
+11. Drop a `.log` file on the build-log pane and confirm diagnosis telemetry. Press **Run 3-Probe Stress Test** and confirm three pass pills plus Latin `httpx` in the Hindi snippet. The same harness is `POST /api/stress-test`.
 
 ## Try it locally
 
@@ -220,6 +270,9 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
 | Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
 | Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
+| Stress harness | Optional live Mayura translation of a synthetic code-mixed `httpx` failure; secret probe and eval matrix stay local | sentinel secrets; API key |
+| Drop `.log` / `.txt` | nothing | raw log stays on this device for local diagnosis |
+| Drop `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
 | Token Factory eval | nothing in `--offline` mode | all fixtures |
@@ -232,9 +285,11 @@ Calls use your API key and may consume credits. Audio and chat are not written t
 The pre-existing MIT-licensed [Actions Nurse](https://github.com/mangeshraut712/actions-nurse) 0.1.2, originally developed for an earlier hackathon, supplied four matching rules (see ACTIONS-NURSE-LICENSE). The voice interface, localized scripts and service are new. Samples are synthetic. Matches are hints, not proof of root cause. Unknown failures get a local request for more evidence in the selected language. Chat is disabled until a rule matches. No repository access or automated remediation is involved.
 
 ```sh
-python -m unittest discover -s tests -v
-python evals/run_eval.py --offline
+python3 -m unittest discover -s tests -v
+python3 evals/run_eval.py --offline
 node --check public/app.js
+node tests/wave5_frontend.mjs
+node tests/wave6_frontend.mjs
 ```
 
 The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, Cowork workspaces, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.

@@ -22,9 +22,9 @@ RATE_LIMIT = 30
 RATE_WINDOW = 600
 LOCAL_ROUTES = {"/diagnose", "/status", "/eval-summary", "/copybook", "/prism/diagnose",
                 "/content-studio/brief", "/transliterate", "/translate-document",
-                "/voice-agent/turn", "/cowork"}
+                "/voice-agent/turn", "/cowork", "/stress-test"}
 LARGE_ROUTES = {"/transcribe", "/dictate", "/analyze-document", "/doc-parse",
-                "/translate-document", "/voice-agent/turn"}
+                "/document-ai", "/translate-document", "/voice-agent/turn"}
 hits = {}
 rate_lock = threading.Lock()
 
