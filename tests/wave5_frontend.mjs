@@ -41,6 +41,7 @@ assert(app.includes('beforePager + 1'), 'pager fallback must not cancel a newer 
 assert(app.includes('let demoLang = \'en\', demoAbort = null, demoRun = 0'), 'pager demo must keep a run token');
 assert(app.includes('function pagerDemoSuperseded'), 'superseded demo runs must have a staleness check');
 assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check the analysis version before rendering');
+assert(app.includes('Demo stopped because another log analysis started.'), 'a stopped demo must clear the in-progress status');
 
 {
   const seedStart = app.indexOf('function seedPagerAnalysis');
@@ -74,9 +75,16 @@ assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check
   assert(context.seedPagerAnalysis(1, 3) === false, 'stale pager fallback must refuse a superseded analysis version');
   assert(renders === 0 && aborts === 0, 'stale pager fallback must not render or abort the newer controller');
   context.version = 3;
-  context.currentLog = '';
-  assert(context.seedPagerAnalysis(1, 3) === true, 'failed pager analysis may seed only while its version is current');
+  context.result = null;
+  context.currentLog = 'Run npm run build\nsrc/index.ts(3,10): error TS2305: Module "./api" has no exported member "fetchUser".';
+  assert(context.seedPagerAnalysis(1, 3) === true, 'failed pager analysis must seed even if the previous sample log is still displayed');
   assert(renders === 1, 'current pager fallback should render the pager log once');
+  renders = 0;
+  context.version = 3;
+  context.result = {kind: 'typescript'};
+  context.currentLog = 'typescript log';
+  assert(context.seedPagerAnalysis(1, 3) === false, 'pager fallback must not replace a newer rendered analysis');
+  assert(renders === 0, 'pager fallback must not abort a newer rendered analysis');
   renders = 0;
   context.demoRun = 2;
   context.version = 3;
