@@ -122,11 +122,14 @@ Verified with `python evals/run_eval.py --offline`:
 
 1. Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
 2. Confirm the header badge reads **Live Sarvam** or **Offline replay**.
-3. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
-4. Switch among all 10 language buttons.
-5. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
-6. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
-7. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
+3. Confirm the trust bar reads **11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing**.
+4. Click a product in the 11-node pipeline (`Saaras`, `Dictate`, `Document AI`, `Sarvam 105B`, `Token Factory`, `Sarvam Prism`, `Mayura`, `Bulbul`, `Voice Agents`, `Content Studio`, `Cowork`) and read the role, model and endpoint.
+5. Pick a demo language pill, then press **Run 2:07 AM Live Demo**. The pipeline lights up, the failing log and unified diff appear, and Bulbul plays the readback when audio is available.
+6. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
+7. Switch among all 10 language buttons.
+8. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
+9. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
+10. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
 
 ## Try it locally
 
