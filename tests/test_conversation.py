@@ -52,11 +52,13 @@ class ConversationTests(unittest.TestCase):
     @patch("server.speak_text", return_value=b"clip")
     def test_only_server_answer_can_be_spoken(self, speak, settings):
         token = server.dispatch("/ask", self.payload)["turn"]
+        server.turns.clear()
         self.assertEqual(server.dispatch("/listen", {"turn": token}), b"clip")
         speak.assert_called_once_with("Check the folder.", "en", "dummy", {})
         with self.assertRaises(ValueError):
             server.dispatch("/listen", {"turn": token, "text": "client text"})
-        with patch("server.time.monotonic", return_value=server.turns[token][0]):
+        server.turns.clear()
+        with patch("server.time.time", return_value=10**12):
             with self.assertRaisesRegex(server.VoiceError, "expired"):
                 server.dispatch("/listen", {"turn": token})
 

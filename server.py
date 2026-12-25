@@ -1,5 +1,7 @@
 """Loopback-only demo. Raw excerpts never enter the speech client."""
 import base64
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -216,14 +218,49 @@ def transcribe(lang, encoded):
     return {"text": text.strip()}
 
 
+def session_secret():
+    try:
+        return hashlib.sha256(api_key().encode()).digest()
+    except VoiceError:
+        return hashlib.sha256(b"actions-nurse-local").digest()
+
+
+def pack_state(payload):
+    body = dict(payload)
+    body["exp"] = int(time.time()) + 600
+    raw = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+    sig = hmac.new(session_secret(), raw, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=") + "." + sig
+
+
+def unpack_state(token):
+    if not isinstance(token, str) or "." not in token:
+        raise VoiceError("expired")
+    body, sig = token.rsplit(".", 1)
+    try:
+        raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+        expect = hmac.new(session_secret(), raw, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expect, sig):
+            raise VoiceError("expired")
+        payload = json.loads(raw)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise VoiceError("expired") from None
+    if not isinstance(payload, dict) or payload.get("exp", 0) < time.time():
+        raise VoiceError("expired")
+    return payload
+
+
 def lookup(token):
     if not isinstance(token, str):
         raise ValueError
     with turn_lock:
         turn = turns.get(token)
-        if not turn or turn[0] <= time.monotonic():
-            raise VoiceError("expired")
-        return turn[1:]
+        if turn and turn[0] > time.monotonic():
+            return turn[1:]
+    payload = unpack_state(token)
+    if payload.get("kind") not in SCRIPTS or payload.get("lang") not in LANGUAGES:
+        raise VoiceError("expired")
+    return payload["kind"], payload["lang"], payload["question"], payload["answer"]
 
 
 def ask(kind, lang, question, previous):
@@ -267,7 +304,7 @@ def ask(kind, lang, question, previous):
             raise VoiceError("answer")
     except (TypeError, KeyError, AttributeError, IndexError):
         raise VoiceError("answer") from None
-    token = secrets.token_urlsafe(24)
+    token = pack_state({"kind": kind, "lang": lang, "question": question.strip(), "answer": answer})
     with turn_lock:
         now = time.monotonic()
         while turns and (len(turns) >= 32 or next(iter(turns.values()))[0] <= now):
@@ -505,7 +542,7 @@ def analyze_document(filename, content, encoding, lang, log):
     name = filename.lower()
     notice = ("Text, log and JSON reports are parsed on this device. "
               "A PDF is sent to Sarvam Document AI only when a local API key is configured.")
-    if name.endswith((".txt", ".log", ".json")):
+    if name.endswith((".txt", ".log", ".json", ".md", ".markdown")):
         if encoding == "base64":
             raw = base64.b64decode(content, validate=True).decode("utf-8")
         elif isinstance(content, str):
@@ -665,7 +702,7 @@ def live_translate_document(filename, text, raw, name, source_code, target_code,
     request_json(f"translate/document/jobs/{job_id}/start", b"{}", "application/json")
     translated = poll_document_translation(job_id, target_code)
     masked, held = indic_protect(text)
-    restored = indic_restore(translated, held) if held else translated
+    restored = indic_restore(translated, held, collapse=False) if held else translated
     return {"translated_text": restored[:12000], "source": source_lang, "target": target_lang,
             "mode": "document-translation", "preserved": held, "privacy": "document-translation",
             "filename": filename, "job_id": job_id,
@@ -738,11 +775,17 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
             if session in cancelled_sessions:
                 raise VoiceError("cancelled")
             stored = agent_sessions.get(session)
-        if not stored or stored[0] <= time.monotonic():
-            raise VoiceError("expired")
-        if stored[1] != lang or stored[2] != kind:
-            raise ValueError
-        history = stored[3]
+        if stored and stored[0] > time.monotonic():
+            if stored[1] != lang or stored[2] != kind:
+                raise ValueError
+            history = stored[3]
+        else:
+            payload = unpack_state(session)
+            if payload.get("lang") != lang or payload.get("kind") != kind:
+                raise ValueError
+            history = payload.get("history") or []
+            if not isinstance(history, list):
+                raise VoiceError("expired")
     if kind == "unknown":
         reply = {"answer": SCRIPTS["unknown"][lang], "next_checks": CHECKS["unknown"][:2],
                  "kind": kind, "lang": lang, "mode": "offline", "turns": len(history) + 1}
@@ -774,8 +817,8 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
             reply = {**parsed, "kind": kind, "lang": lang, "mode": "live", "turns": len(history) + 1}
         except VoiceError:
             reply = voice_agent_reply(kind, lang, spoken_question, history)
-    token = session if isinstance(session, str) and session in agent_sessions else secrets.token_urlsafe(24)
     history = [*history, {"question": spoken_question, "answer": reply["answer"]}][-8:]
+    token = pack_state({"lang": lang, "kind": kind, "history": history})
     with agent_lock:
         now = time.monotonic()
         cancelled_sessions.discard(token)
@@ -817,7 +860,17 @@ def prism_diagnose(log, report, lang):
                                              {"role": "user", "content": plan["briefing"]}],
                                    max_tokens=240, temperature=0.2)).encode()
             obj = request_json("v2/chat/completions", body, "application/json")
-            parsed = parse_agent_json(obj["choices"][0]["message"]["content"])
+            raw = obj["choices"][0]["message"]["content"]
+            parsed = parse_agent_json(raw)
+            if not parsed:
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    data = None
+                if isinstance(data, dict) and isinstance(data.get("briefing"), str) and data["briefing"].strip():
+                    checks = data.get("next_checks") if isinstance(data.get("next_checks"), list) else []
+                    parsed = {"answer": data["briefing"].strip()[:500],
+                              "next_checks": [item.strip()[:200] for item in checks if isinstance(item, str) and item.strip()][:4]}
             if parsed:
                 plan["briefing"] = parsed["answer"]
                 if parsed["next_checks"]:

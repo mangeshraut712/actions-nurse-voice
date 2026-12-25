@@ -533,7 +533,7 @@ $('report').onchange=async()=>{
   const name=file.name.toLowerCase();
   $('match').textContent='Reading '+file.name+'…';
   try{
-    if (name.endsWith('.txt') || name.endsWith('.log') || name.endsWith('.json')) {
+    if (name.endsWith('.txt') || name.endsWith('.log') || name.endsWith('.json') || name.endsWith('.md') || name.endsWith('.markdown')) {
       const text=await file.text();
       const log=name.endsWith('.json') ? extractJsonLog(text) : text;
       if (live) {
@@ -561,7 +561,7 @@ $('report').onchange=async()=>{
       else $('match').textContent=data.notice;
       return;
     }
-    $('match').textContent='Upload a .txt, .log, .json or .pdf build report.';
+    $('match').textContent='Upload a .txt, .log, .json, .md or .pdf build report.';
   }catch{
     $('match').textContent='Could not read that build report.';
   }
@@ -578,7 +578,7 @@ function extractJsonLog(text) {
   throw Error('invalid');
 }
 async function loadReplay() {
-  for (const path of ['/replay.html', 'replay.html', '../replay.html']) {
+  for (const path of ['/replay.html', 'replay.html', 'public/replay.html', '../replay.html']) {
     try {
       const response = await fetch(path);
       if (!response.ok) continue;
@@ -605,8 +605,8 @@ async function loadJson(paths) {
   throw Error('missing');
 }
 async function boot() {
-  copy = await loadJson(['/copybook.json', 'copybook.json']);
-  try { indicTables = await loadJson(['/indic.json', 'indic.json']); } catch { indicTables = null; }
+  copy = await loadJson(['/copybook.json', 'copybook.json', 'public/copybook.json']);
+  try { indicTables = await loadJson(['/indic.json', 'indic.json', 'public/indic.json']); } catch { indicTables = null; }
   mountLanguages();
   applyUi();
   try {
@@ -615,7 +615,7 @@ async function boot() {
       const response = await fetch('/api/status');
       if (response.ok) status = await response.json();
     } catch {}
-    if (!status) status = await loadJson(['/status.json', 'status.json']);
+    if (!status) status = await loadJson(['/status.json', 'status.json', 'public/status.json']);
     const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     live = !!status.live && (!!status.keyed || localDocker);
     if (live) {
@@ -714,8 +714,8 @@ function localLatinToIndic(text, lang) {
   const matras = reverse(table.matras);
   const latinVowels = ['aa','ai','au','ii','uu','ee','oo','ri','ru','a','i','u','e','o'];
   const latinCons = Object.keys(consonants).sort((a,b)=>b.length-a.length);
-  return text.replace(/[A-Za-z]+|[^A-Za-z]+/g, token => {
-    if (!/^[A-Za-z]+$/.test(token)) return token;
+  return text.replace(/TKN\d+TKN|[A-Za-z]+|[^A-Za-z]+/g, token => {
+    if (/^TKN\d+TKN$/.test(token) || !/^[A-Za-z]+$/.test(token)) return token;
     const word = token.toLowerCase();
     let built = '', i = 0;
     while (i < word.length) {
@@ -806,7 +806,9 @@ $('runTransliterate').onclick = async () => {
     $('transliterateOutput').value = data.transliterated_text;
     $('transliterateNotice').textContent = (data.mode==='sarvam'?'Sarvam transliteration':'Local transliteration')+' · identifiers preserved.';
   } catch {
-    $('transliterateNotice').textContent = 'Could not transliterate that text.';
+    const data = localTransliterate(text, $('transliterateSource').value, $('transliterateTarget').value);
+    $('transliterateOutput').value = data.transliterated_text;
+    $('transliterateNotice').textContent = 'Live transliteration failed, so the local conversion was used. Identifiers preserved.';
   }
 };
 $('runDocTranslate').onclick = async () => {
@@ -821,7 +823,12 @@ $('runDocTranslate').onclick = async () => {
     $('docOutput').value = data.translated_text;
     $('docNotice').textContent = data.notice || (data.mode+' document translation');
   } catch {
-    $('docNotice').textContent = 'Could not translate that document.';
+    $('docOutput').value = ($('docTarget').value === 'en' && $('docSource').value !== 'en')
+      ? localTransliterate(text, $('docSource').value, 'en').transliterated_text
+      : (($('docSource').value === 'en' && $('docTarget').value !== 'en')
+        ? localTransliterate(text, 'en', $('docTarget').value).transliterated_text
+        : text);
+    $('docNotice').textContent = 'Live document translation failed, so a local conversion stayed on this device.';
   }
 };
 function renderAgent(data) {
@@ -865,7 +872,11 @@ $('agentTurn').onclick = async () => {
     }
     $('agentNotice').textContent = data.mode==='live' ? 'Spoken readback ready. Cancel stops playback.' : 'Offline voice-agent simulation. Verify the next checks locally.';
   } catch (e) {
-    if (e.name !== 'AbortError') $('agentNotice').textContent = 'Voice-agent turn failed. Retry or type the question.';
+    if (e.name !== 'AbortError') {
+      const data = {session: agentSession || 'local', question, answer: copy.scripts[result.kind][lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
+      renderAgent(data);
+      $('agentNotice').textContent = 'Live voice-agent turn failed, so the local briefing was used.';
+    }
   }
 };
 $('agentCancel').onclick = async () => {

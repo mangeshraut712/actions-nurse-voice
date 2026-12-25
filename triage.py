@@ -3,7 +3,7 @@ import json
 import re
 
 from copybook import LANGUAGES, SCRIPTS
-from indic import indic_to_latin, protect_tokens, restore_tokens
+from indic import indic_to_latin, latin_to_indic, protect_tokens, restore_tokens
 from rules import diagnose
 
 CATEGORIES = {
@@ -282,7 +282,11 @@ def local_document_translation(text, source, target):
     if source == target:
         translated = original
     elif target == "en" and source != "en":
-        translated = restore_tokens(indic_to_latin(masked, source), held)
+        translated = restore_tokens(indic_to_latin(masked, source), held, collapse=False)
+    elif source == "en" and target != "en":
+        translated = restore_tokens(latin_to_indic(masked, target), held, collapse=False)
+    elif source != target:
+        translated = restore_tokens(latin_to_indic(indic_to_latin(masked, source), target), held, collapse=False)
     else:
         translated = original
     return {

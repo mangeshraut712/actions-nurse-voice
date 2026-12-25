@@ -207,7 +207,7 @@ def protect_tokens(text):
     return TECH_TOKEN.sub(stash, text), held
 
 
-def restore_tokens(text, held):
+def restore_tokens(text, held, collapse=True):
     for index, token in enumerate(held):
         for marker in (f"TKN{index}TKN", f"TKN {index} TKN", f"tkn{index}tkn"):
             if marker in text:
@@ -216,7 +216,9 @@ def restore_tokens(text, held):
         else:
             if token not in text:
                 text = text.rstrip() + " " + token
-    return re.sub(r"\s+", " ", text).strip()
+    if collapse:
+        return re.sub(r"\s+", " ", text).strip()
+    return text
 
 
 def _script_for(lang, text):
@@ -282,13 +284,13 @@ def latin_to_indic(text, lang):
     for glyph, latin in table["matras"].items():
         reverse_matras.setdefault(latin, glyph)
     virama = table["virama"]
-    tokens = re.findall(r"[A-Za-z]+|[^A-Za-z]+", text)
+    tokens = re.findall(r"TKN\d+TKN|[A-Za-z]+|[^A-Za-z]+", text)
     out = []
     latin_vowels = ("aa", "ai", "au", "ii", "uu", "ee", "oo", "ri", "ru",
                     "a", "i", "u", "e", "o")
     latin_cons = sorted(reverse_cons, key=len, reverse=True)
     for token in tokens:
-        if not token.isalpha() or not token.isascii():
+        if re.fullmatch(r"TKN\d+TKN", token) or not token.isalpha() or not token.isascii():
             out.append(token)
             continue
         word = token.lower()
