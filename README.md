@@ -4,9 +4,9 @@ Ask why a build failed in 10 Indian languages. Actions Nurse finds the first mat
 
 **Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
 
-**[Download the interactive replay](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/replay.html)** and open the saved HTML in your browser. Recorded Sarvam audio is included for English, Hindi and Marathi. The other seven languages show the reviewed briefing text. This offline example needs no network or key. The Docker app below handles new conversations.
+**Demo video:** [Watch the 38-second demo](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4) · [Download the recording](demo.mp4)
 
-[Watch the 38-second demo](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4) · [Download the recording](demo.mp4)
+**[Download the interactive replay](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/replay.html)** and open the saved HTML in your browser. Recorded Sarvam audio is included for English, Hindi and Marathi. The other seven languages show the reviewed briefing text. This replay needs no network or key.
 
 A developer sees an English traceback and wants an explanation in Tamil or Marathi. The module name `httpx` stays in Latin script so they can search for it exactly. Switch languages and the evidence stays put.
 
@@ -18,11 +18,11 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 flowchart LR
   subgraph client [Browser]
     UI[10-language CI Readback UI]
-    LocalRules[Local rule diagnosis]
-    Replay[Recorded Sarvam replay]
-    StaticSim[Static Wave 2 simulation]
+    Samples[One-click sample CI logs]
+    Badge[Live or offline mode badge]
   end
-  subgraph local [Loopback Python server]
+  subgraph vercel [Vercel Python function]
+    Entry["api/index.py class handler"]
     API["/api/*"]
     Copybook[Reviewed copybook]
     Prism[Sarvam Prism planner]
@@ -30,49 +30,52 @@ flowchart LR
     Agent[Voice Agent sessions]
   end
   subgraph sarvam [Sarvam AI]
-    STT["saaras:v4 speech-to-text"]
-    Chat[sarvam-105b-conversations]
-    TTS[bulbul:v4-flash]
-    Mayura[mayura:v1 / sarvam-translate]
-    DocAI["/doc-ai/v1/job/parse"]
-    DocTranslate["/translate/document/jobs"]
+    Chat["Sarvam 105B /v2/chat/completions"]
+    STT["Saaras v4 /speech-to-text"]
+    TTS["Bulbul v4-flash /text-to-speech"]
+    Mayura["Mayura /translate"]
+    DocAI["Document AI /doc-ai/v1/job/parse"]
     Translit["/transliterate"]
   end
-  UI --> LocalRules
-  UI --> Replay
-  UI --> StaticSim
-  UI -->|live Docker only| API
+  UI --> Samples
+  UI --> Badge
+  UI --> Entry
+  Entry --> API
   API --> Copybook
   API --> Prism
   API --> Studio
   API --> Agent
-  API --> STT
   API --> Chat
+  API --> STT
   API --> TTS
   API --> Mayura
   API --> DocAI
-  API --> DocTranslate
   API --> Translit
 ```
 
-When the page is served as static files without a Vercel function, diagnosis, language switching, recorded replay, transliteration fallback, Prism plans, Content Studio Markdown and the voice-agent simulation run in the browser. Live Sarvam calls run on the local Docker server or on the Vercel Python function at `/api/*`. The browser never receives `SARVAM_API_KEY`.
+`api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
 ## Ten Sarvam capabilities
 
-| Product | What CI Readback uses | App endpoint | Sarvam endpoint / file |
-| --- | --- | --- | --- |
-| Sarvam 105B | Follow-up coaching and structured triage | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose` | `POST /v2/chat/completions` · `sarvam-105b-conversations` |
-| Saaras | Speech to text and dictation | `POST /api/transcribe`, `POST /api/dictate` | `POST /speech-to-text` · `saaras:v4` |
-| Bulbul | Spoken briefings and voice-agent readback | `POST /api/speak`, `POST /api/listen`, `POST /api/content-studio/brief` | `POST /text-to-speech` · `bulbul:v4-flash` |
-| Mayura / Sarvam Translate | Briefing translation with Latin identifiers restored | `POST /api/translate` | `POST /translate` · `mayura:v1` |
-| Dictate | Incident-note dictation | `POST /api/dictate` | Saaras v4 plus `POST /speech-to-text-translate` |
-| Document AI | PDF build-report parse jobs | `POST /api/analyze-document` | `POST /doc-ai/v1/job/parse`, `GET /doc-ai/v1/job/{id}/status`, `GET /doc-ai/v1/job/{id}/results` |
-| Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | Saaras v4 → 105B Conversations → Bulbul v4-flash |
-| Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | Local brief plus optional Bulbul WAV |
-| Token Factory | 10-language evaluation and token budgets | `python evals/run_eval.py --offline` | `evals/run_eval.py` |
-| Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | Local rules plus optional 105B localization |
-| Transliteration | Script conversion that keeps `httpx` and `TS2305` | `POST /api/transliterate` | `POST /transliterate` |
-| Document Translation | `.txt` / `.md` / `.log` translation jobs | `POST /api/translate-document` | `POST /translate/document/jobs` |
+| Product | What CI Readback uses | App endpoint | Code path | Sarvam endpoint |
+| --- | --- | --- | --- | --- |
+| Sarvam 105B | Follow-up coaching and structured triage | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose` | `server.py` `ask()`, `voice_agent_turn()`, `prism_diagnose()` | `POST /v2/chat/completions` · `sarvam-105b-conversations` |
+| Token Factory | 10-language evaluation and token budgets | `GET /api/eval-summary` | `evals/run_eval.py`, `triage.py` `estimate_tokens()` | Offline harness; optional `--live` |
+| Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | `triage.py` `prism_plan()`, `server.py` `prism_diagnose()` | Local rules plus optional 105B localization |
+| Saaras | Speech to text | `POST /api/transcribe` | `server.py` `transcribe()` | `POST /speech-to-text` · `saaras:v4` |
+| Bulbul | Spoken briefings and readback | `POST /api/speak`, `POST /api/listen` | `server.py` `synthesize()`, `speak_text()` | `POST /text-to-speech` · `bulbul:v4-flash` |
+| Dictate | Incident-note dictation | `POST /api/dictate` | `server.py` `dictate()` | Saaras v4 plus `POST /speech-to-text-translate` |
+| Mayura / Sarvam Translate | Briefing translation with Latin identifiers restored | `POST /api/translate` | `server.py` `translate_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
+| Document AI | PDF build-report parse jobs | `POST /api/analyze-document` | `server.py` `parse_pdf()`, `analyze_document()` | `POST /doc-ai/v1/job/parse`, status and results |
+| Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | `server.py` `voice_agent_turn()` | Saaras v4 → 105B Conversations → Bulbul v4-flash |
+| Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | `triage.py` `content_brief()`, `server.py` `studio_brief()` | Local brief plus optional Bulbul WAV |
+
+Supporting routes used by the same 10-product loop: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
+
+Each product has two verified paths:
+
+- Live: `SARVAM_API_KEY` is configured, `/api/status` reports `keyed: true`, and the handler calls the official Sarvam endpoint.
+- Replay: no key, or a live call fails. The same function returns the reviewed copybook, local transliteration, Prism JSON, Content Studio Markdown, or voice-agent briefing.
 
 ## 10-language coverage
 
@@ -89,7 +92,7 @@ When the page is served as static files without a Vercel function, diagnosis, la
 | `ml` | Malayalam | yes | yes | `ml-IN` |
 | `pa` | Punjabi | yes | yes | `pa-IN` |
 
-Technical identifiers such as `httpx`, `TS2305`, `ENOSPC`, `package.json` and file paths stay in Latin script in every briefing.
+Technical identifiers such as `httpx`, `pytest`, `TS2305`, `ENOSPC`, `package.json` and `tests/test_app.py` stay in Latin script in every briefing. Live transliteration converts prose segment by segment so Sarvam never receives placeholder tokens.
 
 ## Offline 10-language evaluation
 
@@ -109,6 +112,14 @@ Verified with `python evals/run_eval.py --offline`:
 | pa | 25 | 25/25 | pass | pass | pass | pass |
 
 251/251 checks passed in offline mode. Optional live mode: `SARVAM_API_KEY=... python evals/run_eval.py --live`.
+
+## Judge verification on the live site
+
+1. Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
+2. Confirm the header badge reads **Live Sarvam** or **Offline replay**.
+3. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
+4. Switch among all 10 language buttons.
+5. Call `GET /api/status`, `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
 
 ## Try it locally
 
@@ -137,9 +148,9 @@ The Vercel site serves `public/` at `/` through `vercel.json` rewrites and sends
 - plays the recorded Sarvam replay for the Python sample in English, Hindi and Marathi
 - builds a copyable incident note
 - transliterates locally while preserving Latin identifiers
-- simulates a voice-agent turn, Content Studio Markdown brief and Prism JSON plan
+- runs a voice-agent turn, Content Studio Markdown brief and Prism JSON plan from the reviewed copybook
 
-Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled until `/api/status` reports a configured key, or the local Docker server is running. Wave 2 panels still run their offline implementations. If a live Sarvam call fails, transliteration, document translation and voice-agent turns fall back to those local implementations so identifiers such as `httpx` stay visible.
+Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled until `/api/status` reports a configured key, or the local Docker server is running. If a live Sarvam call fails, transliteration, document translation and voice-agent turns fall back to those local implementations so identifiers such as `httpx` stay visible.
 
 ## Try a live conversation
 
@@ -187,7 +198,7 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Upload `.pdf` with no key | nothing | PDF remains on device; fallback message shown |
 | Translate `.txt` / `.md` / `.log` with a key | document bytes to `/translate/document/jobs` | diagnosis and identifiers restored locally |
 | Translate a document with no key | nothing | local transliteration fallback |
-| Transliterate | masked text via `/transliterate`; Latin identifiers restored locally | raw log |
+| Transliterate | prose segments via `/transliterate`; Latin identifiers stay on the server and are stitched back | raw log |
 | Play briefing | Prewritten explanation and speech settings | raw log |
 | Transcribe | Reviewed recording and language via Saaras v4 | log text |
 | Detect language | Question text via text-lid | log text |
@@ -214,10 +225,10 @@ python evals/run_eval.py --offline
 node --check public/app.js
 ```
 
-The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration, voice-agent sessions, Content Studio, Prism, the offline eval harness, Vercel handler dispatch, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
+The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
 
 With Docker, the same tests can run as `docker compose exec -T voice python -m unittest discover -s tests -v`.
 
 For manual verification play the Python sample in English, Hindi and Marathi, pause, seek and switch speed. Check a blank log and a log containing only an exit code. On the static demo, confirm the status line reads `Static demo · no API key` and that language switching still updates the briefing. Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/) and confirm the app loads at `/`.
 
-With Playwright, Chrome and Playwright WebKit installed and the Docker app running, run `node checks/browser.cjs` from this directory. The check plays the recorded examples offline, then uses mock chat replies to verify mobile layout, text rendering and conversation isolation without spending credits.
+With Playwright, Chrome and Playwright WebKit installed and the Docker app running, run `node checks/browser.cjs` from this directory. The check plays the recorded examples, then uses mock chat replies to verify mobile layout, text rendering and conversation isolation without spending credits.

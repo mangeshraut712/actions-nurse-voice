@@ -197,6 +197,21 @@ SCRIPTS["ml"] = {
 }
 
 
+PLACEHOLDER_LEAK = re.compile(
+    r"(?:TKN|tkn)\s*\d+\s*(?:TKN|tkn)"
+    r"|टी\s*के\s*ए\s*\d*\s*ट\s*के\s*एन"
+    r"|टीकेए\d*टकेएन"
+    r"|டி\.?\s*கே\.?\s*என்\.?\s*\d+\.?\s*டி\.?\s*கே\.?\s*என்"
+    r"|టి\s*కె\s*ఎన్\s*\d*\s*టి\s*కె\s*ఎన్"
+    r"|ಟಿ\s*ಕೆ\s*ಎನ್\s*\d*\s*ಟಿ\s*ಕೆ\s*ಎನ್"
+    r"|ടി\s*കെ\s*എൻ\s*\d*\s*ടി\s*കെ\s*എൻ"
+    r"|ટી\s*કે\s*એન\s*\d*\s*ટી\s*કે\s*એન"
+    r"|টি\s*কে\s*এন\s*\d*\s*টি\s*কে\s*এন"
+    r"|ਟੀ\s*ਕੇ\s*ਐਨ\s*\d*\s*ਟੀ\s*ਕੇ\s*ਐਨ",
+    re.I,
+)
+
+
 def protect_tokens(text):
     held = []
 
@@ -207,15 +222,46 @@ def protect_tokens(text):
     return TECH_TOKEN.sub(stash, text), held
 
 
+def split_identifiers(text):
+    """Split prose from Latin identifiers so Sarvam never sees placeholder tokens."""
+    parts = []
+    held = []
+    last = 0
+    for match in TECH_TOKEN.finditer(text):
+        if match.start() > last:
+            parts.append(("text", text[last:match.start()]))
+        token = match.group(0)
+        held.append(token)
+        parts.append(("id", token))
+        last = match.end()
+    if last < len(text):
+        parts.append(("text", text[last:]))
+    if not parts:
+        parts.append(("text", text))
+    return parts, held
+
+
+def placeholder_leaked(text):
+    return bool(text) and bool(PLACEHOLDER_LEAK.search(text))
+
+
 def restore_tokens(text, held, collapse=True):
     for index, token in enumerate(held):
+        restored = False
         for marker in (f"TKN{index}TKN", f"TKN {index} TKN", f"tkn{index}tkn"):
             if marker in text:
                 text = text.replace(marker, token)
+                restored = True
                 break
-        else:
-            if token not in text:
-                text = text.rstrip() + " " + token
+        if restored:
+            continue
+        leak = PLACEHOLDER_LEAK.search(text)
+        if leak and token not in text:
+            text = text[:leak.start()] + token + text[leak.end():]
+            continue
+        if token not in text:
+            text = text.rstrip() + " " + token
+    text = PLACEHOLDER_LEAK.sub("", text)
     if collapse:
         return re.sub(r"\s+", " ", text).strip()
     return text
@@ -276,19 +322,22 @@ def latin_to_indic(text, lang):
     table = SCRIPTS[lang]
     reverse_cons = {}
     for glyph, latin in table["consonants"].items():
-        reverse_cons.setdefault(latin, glyph)
+        if latin:
+            reverse_cons.setdefault(latin, glyph)
     reverse_vowels = {}
     for glyph, latin in table["vowels"].items():
-        reverse_vowels.setdefault(latin, glyph)
+        if latin:
+            reverse_vowels.setdefault(latin, glyph)
     reverse_matras = {}
     for glyph, latin in table["matras"].items():
-        reverse_matras.setdefault(latin, glyph)
+        if latin:
+            reverse_matras.setdefault(latin, glyph)
     virama = table["virama"]
     tokens = re.findall(r"TKN\d+TKN|[A-Za-z]+|[^A-Za-z]+", text)
     out = []
     latin_vowels = ("aa", "ai", "au", "ii", "uu", "ee", "oo", "ri", "ru",
                     "a", "i", "u", "e", "o")
-    latin_cons = sorted(reverse_cons, key=len, reverse=True)
+    latin_cons = sorted((item for item in reverse_cons if item), key=len, reverse=True)
     for token in tokens:
         if re.fullmatch(r"TKN\d+TKN", token) or not token.isalpha() or not token.isascii():
             out.append(token)
@@ -337,16 +386,25 @@ def local_transliterate(text, source, target):
         raise ValueError
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
         raise ValueError
-    masked, held = protect_tokens(text.strip())
-    if source == target:
-        converted = masked
-    elif target == "en":
-        converted = indic_to_latin(masked, source if source != "en" else "hi")
-    elif source == "en":
-        converted = latin_to_indic(masked, target)
-    else:
-        converted = latin_to_indic(indic_to_latin(masked, source), target)
-    restored = restore_tokens(converted, held)
+    parts, held = split_identifiers(text.strip())
+    converted_parts = []
+    for kind, chunk in parts:
+        if kind == "id" or not chunk.strip():
+            converted_parts.append(chunk)
+            continue
+        lead = chunk[:len(chunk) - len(chunk.lstrip())]
+        trail = chunk[len(chunk.rstrip()):]
+        core = chunk.strip()
+        if source == target:
+            converted = core
+        elif target == "en":
+            converted = indic_to_latin(core, source if source != "en" else "hi")
+        elif source == "en":
+            converted = latin_to_indic(core, target)
+        else:
+            converted = latin_to_indic(indic_to_latin(core, source), target)
+        converted_parts.append(lead + converted + trail)
+    restored = restore_tokens("".join(converted_parts), held)
     return {
         "transliterated_text": restored,
         "source_language_code": LANGUAGE_CODES[source],

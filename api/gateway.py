@@ -11,7 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import copybook  # noqa: F401  # traced into the Vercel Python bundle
+import indic  # noqa: F401
+import rules  # noqa: F401
 import server
+import triage  # noqa: F401
+from evals import run_eval  # noqa: F401
 
 RATE_LIMIT = 30
 RATE_WINDOW = 600
@@ -74,7 +79,7 @@ def allowed_origin(headers):
     return origin in {f"https://{host}", f"http://{host}"}
 
 
-class handler(BaseHTTPRequestHandler):
+class GatewayHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
@@ -114,12 +119,20 @@ class handler(BaseHTTPRequestHandler):
             return self.send_data({"error": "limit"}, 429)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= payload_limit(path) or self.headers.get_content_type() != "application/json":
-                raise ValueError
+            if size <= 0:
+                return self.send_data({"error": "request body is required"}, 400)
+            if size > payload_limit(path):
+                return self.send_data({"error": "request body exceeds the allowed size"}, 400)
+            if self.headers.get_content_type() != "application/json":
+                return self.send_data({"error": "Content-Type must be application/json"}, 400)
             result = server.dispatch(path, json.loads(self.rfile.read(size)))
-        except (ValueError, TypeError, RecursionError, json.JSONDecodeError):
-            return self.send_data({"error": "invalid"}, 400)
+        except json.JSONDecodeError:
+            return self.send_data({"error": "request body must be valid JSON"}, 400)
+        except (ValueError, TypeError, RecursionError) as exc:
+            return self.send_data({"error": server.request_error_message(exc)}, 400)
         except server.VoiceError as exc:
             code = 429 if str(exc) == "limit" else 503
             return self.send_data({"error": str(exc)}, code)
+        except Exception:
+            return self.send_data({"error": "service"}, 503)
         self.send_data(result, mime="audio/wav" if isinstance(result, bytes) else "application/json")

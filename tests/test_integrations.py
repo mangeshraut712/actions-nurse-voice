@@ -30,6 +30,7 @@ class IntegrationTests(unittest.TestCase):
             "source": "en",
             "target": "ta",
         })
+        self.request.assert_called_once()
         path, body, mime = self.request.call_args.args
         payload = json.loads(body)
         self.assertEqual(path, "translate")
@@ -40,6 +41,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("TKN0TKN", payload["input"])
         self.assertNotIn("httpx", payload["input"])
         self.assertIn("httpx", data["translated_text"])
+        self.assertNotIn("TKN", data["translated_text"])
         self.assertEqual(data["model"], "mayura:v1")
         self.assertIn("couldn't", payload["input"])
         self.assertIn("module", payload["input"])

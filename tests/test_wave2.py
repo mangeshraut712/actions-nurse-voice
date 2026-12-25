@@ -33,18 +33,21 @@ class TransliterationTests(unittest.TestCase):
 
     def test_live_transliterate_calls_official_endpoint(self):
         with patch("server.keyed", return_value=True), patch("server.request_json") as request:
-            request.return_value = {"transliterated_text": "module TKN0TKN missing", "source_language_code": "hi-IN"}
+            request.return_value = {"transliterated_text": "module missing", "source_language_code": "hi-IN"}
             data = server.dispatch("/transliterate", {
                 "text": "मॉड्यूल httpx नहीं मिला", "source": "hi", "target": "en"
             })
-        path, body, mime = request.call_args.args[:3]
-        payload = json.loads(body)
-        self.assertEqual(path, "transliterate")
-        self.assertEqual(mime, "application/json")
-        self.assertEqual(payload["source_language_code"], "hi-IN")
-        self.assertEqual(payload["target_language_code"], "en-IN")
-        self.assertIn("TKN0TKN", payload["input"])
+        payloads = [json.loads(call.args[1]) for call in request.call_args_list]
+        self.assertTrue(payloads)
+        self.assertEqual(request.call_args.args[0], "transliterate")
+        self.assertEqual(request.call_args.args[2], "application/json")
+        self.assertTrue(all(item["source_language_code"] == "hi-IN" for item in payloads))
+        self.assertTrue(all(item["target_language_code"] == "en-IN" for item in payloads))
+        joined = " ".join(item["input"] for item in payloads)
+        self.assertNotIn("TKN", joined)
+        self.assertNotIn("httpx", joined)
         self.assertIn("httpx", data["transliterated_text"])
+        self.assertNotRegex(data["transliterated_text"], r"TKN\d+TKN")
         self.assertEqual(data["mode"], "sarvam")
 
     def test_latin_target_keeps_identifier_positions(self):

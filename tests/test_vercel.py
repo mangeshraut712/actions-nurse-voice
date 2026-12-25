@@ -5,7 +5,12 @@ import unittest
 from http.client import HTTPConnection
 from unittest.mock import patch
 
-from api import gateway
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "api"))
+import gateway
 import server
 
 
@@ -47,7 +52,7 @@ class VercelHandlerTests(unittest.TestCase):
     def setUp(self):
         gateway.reset_rate_limit()
         self.addCleanup(gateway.reset_rate_limit)
-        self.http = server.ThreadingHTTPServer(("127.0.0.1", 0), gateway.handler)
+        self.http = server.ThreadingHTTPServer(("127.0.0.1", 0), gateway.GatewayHandler)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
