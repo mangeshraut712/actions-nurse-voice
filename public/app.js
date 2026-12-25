@@ -910,7 +910,7 @@ function downloadText(name, text, type) {
   link.href = url; link.download = name; link.click();
   URL.revokeObjectURL(url);
 }
-const SECRET_VALUE = '(?:"[^"]*"|\'[^\']*\'|[^\\s"]+)';
+const SECRET_VALUE = '(?:"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|\'\'|[^\'\\\\])*\'|[^\\s"]+)';
 function redactHandoff(text) {
   return String(text || '')
     .replace(new RegExp('authorization:\\s*bearer\\s+'+SECRET_VALUE, 'ig'), 'Authorization: Bearer [REDACTED]')

@@ -35,6 +35,7 @@ assert(app.includes('function diagnosisHandoffMarkdown'), 'handoff markdown buil
 assert(app.includes('function redactHandoff'), 'handoff redaction missing');
 assert(app.includes('password'), 'handoff redaction must cover password assignments');
 assert(app.includes('SECRET_VALUE'), 'handoff redaction must cover quoted secret values');
+assert(app.includes("''"), 'single-quoted secrets must allow doubled apostrophes');
 assert(app.includes('secretJsonKey'), 'JSON export must redact secret object keys');
 assert(app.includes('clearCoworkExport'), 'stale cowork export must be cleared');
 assert(app.includes('function redactHandoffJson'), 'JSON export must redact without breaking quotes');
