@@ -394,6 +394,8 @@ TRANSLATE_SECRETISH = re.compile(
     r"|bearer\s+[A-Za-z0-9._\-+/=]{16,}"
     r"|api[\s_-]?key\s*[:=]\s*\S+"
     r"|password\s*[:=]\s*\S+"
+    r"|(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+"
+    r"|token\s*[:=]\s*[A-Za-z0-9._\-+/=]{8,}"
     r"|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
@@ -447,6 +449,8 @@ def translate_text(text, source, target, model="mayura:v1"):
                 "target_language_code": target_code, "model": model}
     parts, held = split_translate_tokens(cleaned)
     live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
+    if len(live_segments) > MAX_LIVE_PROSE_SEGMENTS:
+        raise VoiceError("translate")
     source_seen = None
     started = time.monotonic()
     if not live_segments:
