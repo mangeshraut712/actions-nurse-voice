@@ -212,9 +212,10 @@ class Wave7CoworkReliabilityTests(unittest.TestCase):
         self.assertEqual(data["mode"], "live")
         self.assertEqual(data["handoff_summary"], "Python could not import httpx. Compare the installer.")
         self.assertFalse(data["mayura"])
+        self.assertTrue(data["mayura_live"])
         self.assertNotIn("Mayura Translate for the team handoff", data["notice"])
         self.assertIn("fell back to English", data["notice"])
-        self.assertNotIn("mayura:v1", data["telemetry"]["model"])
+        self.assertIn("mayura:v1", data["telemetry"]["model"])
 
     def test_long_failed_segment_still_fails_translation(self):
         def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):

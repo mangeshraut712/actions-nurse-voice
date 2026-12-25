@@ -1338,6 +1338,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
         mayura_used = False
+        mayura_live = False
         escalation_ok = False
         if lang != "en":
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
@@ -1345,6 +1346,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
             escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
             mayura_used = handoff_ok
+            mayura_live = handoff_ok or escalation_ok
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1372,6 +1374,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["privacy"] = "sarvam"
         workspace["model"] = "sarvam-105b-conversations"
         workspace["mayura"] = mayura_used
+        workspace["mayura_live"] = mayura_live
         if lang != "en" and mayura_used:
             workspace["notice"] = "Cowork used Sarvam 105B and Mayura Translate for the team handoff."
         elif lang != "en" and escalation_ok:
@@ -1390,7 +1393,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
         workspace["telemetry"] = telemetry_payload(
-            "sarvam-105b-conversations" + ("+mayura:v1" if mayura_used else ""),
+            "sarvam-105b-conversations" + ("+mayura:v1" if mayura_live else ""),
             latency, True,
         )
         return workspace

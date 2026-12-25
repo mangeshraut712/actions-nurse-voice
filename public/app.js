@@ -1255,7 +1255,7 @@ $('runCowork').onclick = async () => {
     showTelemetry('coworkTelemetry', data, data.mode === 'live' ? 'sarvam-105b-conversations' : 'offline-copybook');
     recordModelCall('sarvam-105b-conversations', data.latency_ms, data.mode === 'live' ? 'LIVE' : 'OFFLINE');
     if ((data.lang || lang) !== 'en') {
-      const mayuraLive = data.mode === 'live' && (data.mayura === true || String(data.telemetry?.model || data.model || '').includes('mayura'));
+      const mayuraLive = data.mode === 'live' && (data.mayura_live === true || data.mayura === true || String(data.telemetry?.model || data.model || '').includes('mayura'));
       recordModelCall('mayura:v1', data.latency_ms, mayuraLive ? 'LIVE' : 'OFFLINE');
     }
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
@@ -1687,7 +1687,7 @@ async function runPagerDemo() {
         pulseProduct('cowork', cowork.ms, coworkMode);
         recordModelCall('sarvam-105b-conversations', cowork.ms, cowork.value.mode === 'live' ? 'LIVE' : 'OFFLINE');
         if ((cowork.value.lang || demoLang) !== 'en') {
-          const mayuraLive = cowork.value.mode === 'live' && (cowork.value.mayura === true || String(cowork.value.telemetry?.model || cowork.value.model || '').includes('mayura'));
+          const mayuraLive = cowork.value.mode === 'live' && (cowork.value.mayura_live === true || cowork.value.mayura === true || String(cowork.value.telemetry?.model || cowork.value.model || '').includes('mayura'));
           recordModelCall('mayura:v1', cowork.ms, mayuraLive ? 'LIVE' : 'OFFLINE');
         }
         $('coworkNotice').textContent = cowork.value.notice || ('Cowork workspace · '+cowork.value.mode);
