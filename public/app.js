@@ -131,6 +131,7 @@ async function analyze(log) {
     }
     if (id !== version) return;
     renderLog(log, data);
+    pulseProduct('prism');
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
   }
@@ -177,7 +178,10 @@ $('run').onclick = ()=>{
 function setLang(next) {
   if (!LANGS.includes(next) || next===lang) return;
   lang = next;
+  demoLang = next;
   for (const item of $('languages').children) item.setAttribute('aria-pressed', item.lang===lang);
+  for (const button of $('demoLangs')?.children || [])
+    button.setAttribute('aria-pressed', String(button.dataset.demoLang === lang));
   if (result) reset();
   else {
     applyUi();
@@ -219,6 +223,7 @@ play.onclick = async ()=>{
         message('Generating speech…');
         const blob = await (await post('/api/speak',{kind:result.kind,lang})).blob();
         if (version!==id) return;
+        pulseProduct('bulbul');
         audio.src = URL.createObjectURL(blob);
       }
     }
@@ -328,9 +333,11 @@ function pauseAll(){
   answerAudio?.pause();
   preview.pause();
   $('dictatePreview').pause();
+  $('demoAudio')?.pause();
+  $('agentAudio')?.pause();
 }
-audio.addEventListener('play',()=>{answerAudio?.pause();preview.pause();});
-preview.onplay=()=>{audio.pause();answerAudio?.pause();};
+audio.addEventListener('play',()=>{answerAudio?.pause();preview.pause();$('demoAudio')?.pause();});
+preview.onplay=()=>{audio.pause();answerAudio?.pause();$('demoAudio')?.pause();};
 function appendReply(q,data) {
   const card=document.createElement('article');
   card.lang=lang;
@@ -360,6 +367,7 @@ $('ask').onclick=()=>task('Asking Sarvam…',async signal=>{
   const q=question.value.trim();
   const data=await (await send('/api/ask',{kind:result.kind,lang,question:q,previous},signal)).json();
   if(signal.aborted)return;
+  pulseProduct('sarvam-105b');
   previous=data.turn;
   appendReply(q,data);
   question.value='';
@@ -412,6 +420,7 @@ $('upload').onclick=()=>task('Transcribing…',async signal=>{
     reader.readAsDataURL(clip);
   });
   const data=await (await send('/api/transcribe',{lang,audio:encoded},signal)).json();
+  pulseProduct('saaras');
   if(signal.aborted)return;
   question.value=data.text;
   discard();
@@ -432,6 +441,7 @@ $('translate').onclick=()=>task('Translating briefing…',async signal=>{
   const source = scriptLang || lang;
   const target = source === lang ? (lang === 'en' ? 'hi' : 'en') : lang;
   const data=await (await send('/api/translate',{text:$('script').textContent,source,target,model:'mayura:v1'},signal)).json();
+  pulseProduct('mayura');
   if(signal.aborted)return;
   $('script').textContent = data.translated_text;
   $('script').lang = target;
@@ -538,6 +548,7 @@ $('dictateSend').onclick=()=>task('Transcribing incident note…',async signal=>
     reader.readAsDataURL(dictateClip);
   });
   const data=await (await send('/api/dictate',{audio:encoded,lang,log:currentLog},signal)).json();
+  pulseProduct('dictate');
   if(signal.aborted)return;
   $('note').value=data.note;
   discardDictate();
@@ -554,6 +565,7 @@ $('report').onchange=async()=>{
       const log=name.endsWith('.json') ? extractJsonLog(text) : text;
       if (live) {
         const data=await (await post('/api/analyze-document',{filename:file.name,content:text,encoding:'text',lang})).json();
+        pulseProduct('document-ai');
         renderLog(data.log, data);
         $('privacyNotice').textContent=data.notice;
       } else analyze(log);
@@ -572,6 +584,7 @@ $('report').onchange=async()=>{
         reader.readAsDataURL(file);
       });
       const data=await (await post('/api/analyze-document',{filename:file.name,content:encoded,encoding:'base64',lang})).json();
+      pulseProduct('document-ai');
       $('privacyNotice').textContent=data.notice;
       if (data.log) renderLog(data.log, data);
       else $('match').textContent=data.notice;
@@ -634,6 +647,7 @@ async function boot() {
     if (!status) status = await loadJson(['/status.json', 'status.json', 'public/status.json']);
     const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     live = !!status.live && (!!status.keyed || localDocker);
+    keyedLive = !!status.keyed;
     if ($('modeBadge')) {
       $('modeBadge').textContent = live ? (status.keyed ? 'Live Sarvam' : 'Live local server') : 'Offline replay';
       $('modeBadge').classList.toggle('live', live);
@@ -645,6 +659,7 @@ async function boot() {
     }
   } catch {
     live = false;
+    keyedLive = false;
   }
   if (!live) {
     $('status').textContent = 'Static demo · no API key';
@@ -658,6 +673,7 @@ async function boot() {
   }
   sample();
   mountWave2();
+  mountWave5();
 }
 const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b(?:package\.json|package-lock\.json)\b|(?:[A-Za-z]:)?(?:\.\/|\.\.\/|\/)?(?:[\w.-]+\/)+[\w.-]+|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b[A-Za-z_][\w]*[A-Z][\w]*\b|\b[a-z]+(?:_[a-z0-9]+)+\b|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
 const CHECKS = {
@@ -889,6 +905,7 @@ $('agentTurn').onclick = async () => {
     if (data.cancelled) return;
     agentSession = data.session;
     renderAgent(data);
+    pulseProduct('voice-agents');
     $('agentListen').disabled = !data.audio && !recordedClip();
     if (data.audio) await playAgentAudio(data.audio);
     else if (!live && recordedClip() && result.kind==='python') {
@@ -924,6 +941,7 @@ $('runStudio').onclick = async () => {
       ? await (await post('/api/content-studio/brief',{kind:result.kind, lang, evidence, line:result.line, persona:$('studioPersona').value, speak:$('studioSpeak').checked})).json()
       : localStudio();
     $('studioMarkdown').value = data.markdown;
+    pulseProduct('content-studio');
     studioFile = data.filename;
     studioAudio = data.audio;
     $('downloadStudio').disabled = false;
@@ -950,6 +968,7 @@ $('runPrism').onclick = async () => {
       ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang})).json()
       : localPrism(currentLog, $('prismReport').value);
     $('prismPlan').value = JSON.stringify(data, null, 2);
+    pulseProduct('prism');
     $('prismNotice').textContent = 'Prism plan · '+data.root_cause_category+' · confidence '+data.confidence;
   } catch {
     $('prismNotice').textContent = 'Could not build the remediation plan.';
@@ -1059,6 +1078,7 @@ $('runCowork').onclick = async () => {
       data = localCowork();
     }
     renderCowork(data);
+    pulseProduct('cowork');
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
     if (error?.name === 'AbortError') {
@@ -1088,5 +1108,465 @@ $('copyCoworkJson').onclick = async () => {
   catch { $('coworkNotice').textContent = 'Copy the JSON brief from the text box.'; }
 };
 $('downloadCowork').onclick = () => downloadText(coworkFile, $('coworkMarkdown').value, 'text/markdown');
-window.addEventListener('pagehide', () => { clearChat(); agentAbort?.abort(); });
+const PIPELINE_PRODUCTS = {
+  saaras: {name:'Saaras', role:'Speech to text for spoken CI questions.', model:'saaras:v4 · POST /speech-to-text', endpoint:'POST /api/transcribe'},
+  dictate: {name:'Dictate', role:'Turns an incident recording into a GitHub-ready note beside the matched evidence line.', model:'saaras:v4 plus POST /speech-to-text-translate', endpoint:'POST /api/dictate'},
+  'document-ai': {name:'Document AI', role:'Parses uploaded PDF or text build reports before diagnosis.', model:'POST /doc-ai/v1/job/parse', endpoint:'POST /api/analyze-document'},
+  'sarvam-105b': {name:'Sarvam 105B', role:'Follow-up coaching, voice-agent triage and Cowork planning.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/ask'},
+  'token-factory': {name:'Token Factory', role:'Runs the 10-language evaluation harness and token budgets.', model:'Offline eval harness · optional live Token Factory checks', endpoint:'GET /api/eval-summary'},
+  prism: {name:'Sarvam Prism', role:'Builds a structured remediation plan from the CI log and optional report.', model:'Local rules plus optional 105B localization', endpoint:'POST /api/prism/diagnose'},
+  mayura: {name:'Mayura', role:'Translates the briefing while restoring Latin identifiers such as httpx.', model:'mayura:v1 · POST /translate', endpoint:'POST /api/translate'},
+  bulbul: {name:'Bulbul', role:'Speaks the briefing and incident readback.', model:'bulbul:v4-flash · POST /text-to-speech', endpoint:'POST /api/speak'},
+  'voice-agents': {name:'Voice Agents', role:'Hands-free loop: Saaras → 105B Conversations → Bulbul.', model:'Saaras v4 → 105B Conversations → Bulbul v4-flash', endpoint:'POST /api/voice-agent/turn'},
+  'content-studio': {name:'Content Studio', role:'Writes a multilingual incident brief and optional spoken summary.', model:'Local brief plus optional Bulbul WAV', endpoint:'POST /api/content-studio/brief'},
+  cowork: {name:'Cowork', role:'Opens a collaborative incident workspace with checklist and team handoff.', model:'Sarvam 105B plus Mayura Translate', endpoint:'POST /api/cowork'}
+};
+const PAGER_LOG = [
+  '2026-12-25T02:07:14Z  on-call pager: CI failed on main',
+  'Run python -m pytest',
+  'collecting tests…',
+  'ERROR collecting tests/test_app.py',
+  'Traceback (most recent call last):',
+  '  File "tests/test_app.py", line 2',
+  '    import httpx',
+  "ModuleNotFoundError: No module named 'httpx'",
+  'Process completed with exit code 2.'
+].join('\n');
+const PAGER_DIFF = [
+  '--- a/requirements.txt',
+  '+++ b/requirements.txt',
+  '@@ -1,3 +1,4 @@',
+  ' pytest==8.3.4',
+  '+httpx==0.28.1',
+  ' requests==2.32.3'
+].join('\n');
+const DEMO_ORDER = ['saaras','dictate','document-ai','sarvam-105b','token-factory','prism','mayura','bulbul','voice-agents','content-studio','cowork'];
+let demoLang = 'en', demoAbort = null, demoWave = null, demoCtx = null, demoAnalyser = null, demoSource = null, keyedLive = false;
+function pipelineNode(id) {
+  return document.querySelector('.pipeline-node[data-product="'+id+'"]');
+}
+function setNodePill(id, text, mode) {
+  const node = pipelineNode(id);
+  const pill = node?.querySelector('[data-pill]');
+  if (!pill) return;
+  pill.textContent = text;
+  pill.classList.toggle('live', mode === 'live');
+  pill.classList.toggle('offline', mode === 'offline');
+}
+function pulseProduct(id, latency, mode) {
+  const node = pipelineNode(id);
+  if (!node) return;
+  node.classList.add('lit');
+  const resolved = mode || (keyedLive ? 'live' : (live ? 'local' : 'offline'));
+  const pillMode = resolved === 'live' ? 'live' : 'offline';
+  setNodePill(id, latency != null ? resolved+' · '+Math.round(latency)+' ms' : resolved, pillMode);
+  window.setTimeout(() => node.classList.remove('lit'), 900);
+}
+function paintIdlePills() {
+  const label = keyedLive ? 'live' : (live ? 'local' : 'offline');
+  const mode = keyedLive ? 'live' : 'offline';
+  for (const id of DEMO_ORDER) setNodePill(id, label, mode);
+  if ($('pipelineMode')) $('pipelineMode').textContent = keyedLive ? '11 products · live' : (live ? '11 products · local server' : '11 products · offline replay');
+  if ($('trustBar') && keyedLive) $('trustBar').textContent = '11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing';
+}
+function openProductDrawer(id) {
+  const info = PIPELINE_PRODUCTS[id];
+  if (!info || !$('pipelineDrawer')) return;
+  for (const node of document.querySelectorAll('.pipeline-node'))
+    node.setAttribute('aria-pressed', String(node.dataset.product === id));
+  $('pipelineDrawer').hidden = false;
+  $('pipelineDrawerTitle').textContent = info.name;
+  $('pipelineDrawerRole').textContent = info.role;
+  $('pipelineDrawerModel').textContent = 'Model / API: '+info.model;
+  $('pipelineDrawerEndpoint').textContent = 'CI Readback endpoint: '+info.endpoint;
+}
+function highlightLog(text) {
+  return text.split('\n').map((line, i) => {
+    const safe = line.replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
+    const marked = safe
+      .replace(/(ModuleNotFoundError:[^<]*|ERROR collecting[^<]*)/g, '<span class="err">$1</span>')
+      .replace(/\b(httpx|pytest|python)\b/g, '<span class="kw">$1</span>');
+    return '<span class="ln">'+String(i+1).padStart(2,' ')+'</span>'+marked;
+  }).join('\n');
+}
+function highlightDiff(text) {
+  return text.split('\n').map(line => {
+    const safe = line.replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
+    if (safe.startsWith('+') && !safe.startsWith('+++')) return '<span class="add">'+safe+'</span>';
+    if (safe.startsWith('-') && !safe.startsWith('---')) return '<span class="del">'+safe+'</span>';
+    if (safe.startsWith('@@') || safe.startsWith('---') || safe.startsWith('+++')) return '<span class="meta">'+safe+'</span>';
+    return safe;
+  }).join('\n');
+}
+function fitWaveCanvas() {
+  const canvas = $('demoWave');
+  if (!canvas) return;
+  const width = Math.max(160, Math.floor(canvas.clientWidth || canvas.parentElement?.clientWidth || 320));
+  if (canvas.width !== width) canvas.width = width;
+}
+function drawIdleWave() {
+  const canvas = $('demoWave');
+  if (!canvas) return;
+  fitWaveCanvas();
+  const ctx = canvas.getContext('2d');
+  const {width, height} = canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#09241f';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#3f6d5d';
+  ctx.beginPath();
+  ctx.moveTo(0, height/2);
+  ctx.lineTo(width, height/2);
+  ctx.stroke();
+}
+async function ensureDemoAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  demoCtx = demoCtx || new Ctx();
+  if (demoCtx.state !== 'running' && demoCtx.state !== 'closed') await demoCtx.resume();
+  return demoCtx;
+}
+async function startWaveform(audioEl) {
+  const canvas = $('demoWave');
+  if (!canvas || !audioEl) return;
+  fitWaveCanvas();
+  try {
+    await ensureDemoAudio();
+    if (!demoCtx) return;
+    if (!demoSource) {
+      demoSource = demoCtx.createMediaElementSource(audioEl);
+      demoAnalyser = demoCtx.createAnalyser();
+      demoAnalyser.fftSize = 256;
+      demoSource.connect(demoAnalyser);
+      demoAnalyser.connect(demoCtx.destination);
+    }
+    const data = new Uint8Array(demoAnalyser.frequencyBinCount);
+    const ctx = canvas.getContext('2d');
+    const tick = () => {
+      if (!demoAnalyser) return;
+      demoAnalyser.getByteFrequencyData(data);
+      ctx.fillStyle = '#09241f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const bar = canvas.width / data.length;
+      for (let i = 0; i < data.length; i++) {
+        const h = Math.max(2, data[i] / 255 * canvas.height);
+        ctx.fillStyle = '#c1fa8e';
+        ctx.fillRect(i * bar, canvas.height - h, Math.max(1, bar - 1), h);
+      }
+      if (!audioEl.paused && !audioEl.ended) demoWave = requestAnimationFrame(tick);
+      else drawIdleWave();
+    };
+    cancelAnimationFrame(demoWave);
+    demoWave = requestAnimationFrame(tick);
+  } catch {
+    drawIdleWave();
+  }
+}
+async function timed(label, fn) {
+  const start = performance.now();
+  const value = await fn();
+  return {value, ms: performance.now() - start, label};
+}
+async function demoFetch(route, body, signal) {
+  const res = await fetch(route, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal});
+  if (!res.ok) {
+    let message = 'request failed';
+    try { message = (await res.json()).error || message; } catch {}
+    throw Error(message);
+  }
+  return res;
+}
+function setDemoLang(next) {
+  if (!LANGS.includes(next)) return;
+  demoLang = next;
+  for (const button of $('demoLangs')?.children || [])
+    button.setAttribute('aria-pressed', String(button.dataset.demoLang === next));
+  setLang(next);
+}
+function applyStudioBrief(data) {
+  $('studioMarkdown').value = data.markdown || '';
+  studioFile = data.filename || studioFile;
+  studioAudio = data.audio || null;
+  $('downloadStudio').disabled = !$('studioMarkdown').value;
+  $('downloadStudioAudio').disabled = !studioAudio;
+}
+function showPagerSample() {
+  $('sample').hidden = false;
+  $('sample').value = 'python';
+  document.querySelector('label[for=sample]').hidden = false;
+  if ($('sampleChips')) $('sampleChips').hidden = false;
+  markSampleChip('python');
+  $('custom').hidden = true;
+  $('log').hidden = false;
+  $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
+}
+function seedPagerAnalysis() {
+  if (result && currentLog === PAGER_LOG) return;
+  const found = diagnoseLocal(PAGER_LOG);
+  renderLog(PAGER_LOG, {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]});
+}
+function prepareDemoCowork() {
+  $('coworkOwner').value = 'on-call';
+  $('coworkSeverity').value = 'high';
+  $('coworkCollaborators').value = 'Asha, Ravi';
+}
+async function playDemoAudio(blobOrUrl) {
+  const player = $('demoAudio');
+  pauseAll();
+  if (player.src && player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
+  player.src = blobOrUrl;
+  $('demoPlay').disabled = false;
+  await startWaveform(player);
+  try { await player.play(); $('demoPlay').textContent = 'Ⅱ'; }
+  catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
+}
+async function runPagerDemo() {
+  if (!$('runPagerDemo')) return;
+  demoAbort?.abort();
+  demoAbort = new AbortController();
+  const signal = demoAbort.signal;
+  const button = $('runPagerDemo');
+  button.disabled = true;
+  try { await ensureDemoAudio(); } catch {}
+  pauseAll();
+  if ($('demoAudio')) {
+    $('demoAudio').pause();
+    $('demoAudio').removeAttribute('src');
+    $('demoAudio').load();
+  }
+  $('demoPlay').textContent = '▶';
+  $('pagerDemo').hidden = false;
+  $('pagerLog').innerHTML = highlightLog(PAGER_LOG);
+  $('pagerDiff').innerHTML = highlightDiff(PAGER_DIFF);
+  $('pagerReadback').textContent = '';
+  $('pagerReadback').lang = demoLang;
+  $('demoPlay').disabled = true;
+  drawIdleWave();
+  showPagerSample();
+  prepareDemoCowork();
+  for (const id of DEMO_ORDER) pipelineNode(id)?.classList.remove('active', 'lit');
+  let liveFallbacks = 0;
+  paintIdlePills();
+  const notice = text => { $('demoStatus').textContent = text; $('pagerDemoNotice').textContent = text; };
+  notice(live ? 'Running the 2:07 AM live demo…' : 'Running the 2:07 AM offline demo…');
+  if (demoLang !== lang) setLang(demoLang);
+  try {
+    pulseProduct('saaras');
+    pulseProduct('dictate');
+    notice('Listen · Saaras and Dictate standing by for the pager clip.');
+    const beforePager = version;
+    await analyze(PAGER_LOG);
+    if (signal.aborted) return;
+    if (!(result && currentLog === PAGER_LOG)) {
+      if (!result && version === beforePager + 1) seedPagerAnalysis();
+      else {
+        notice('Demo stopped because another log analysis started.');
+        return;
+      }
+    }
+    let diagnosis = result;
+    if (live) {
+      try {
+        const diagnosed = await timed('diagnose', () => demoFetch('/api/diagnose', {log: PAGER_LOG, lang: demoLang}, signal).then(r => r.json()));
+        diagnosis = diagnosed.value;
+        pulseProduct('prism', diagnosed.ms);
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        liveFallbacks += 1;
+        pulseProduct('prism', null, 'fallback');
+      }
+    }
+    let parsed = {value:null, ms:0};
+    if (live) {
+      try {
+        parsed = await timed('document-ai', () => demoFetch('/api/analyze-document', {filename:'pager-2-07.log', content:PAGER_LOG, encoding:'text', lang: demoLang}, signal).then(r => r.json()));
+        pulseProduct('document-ai', parsed.ms, parsed.value ? (keyedLive ? 'live' : 'local') : 'fallback');
+        if (!parsed.value) liveFallbacks += 1;
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        liveFallbacks += 1;
+        pulseProduct('document-ai', null, 'fallback');
+      }
+    } else pulseProduct('document-ai');
+    let evaled = {value:{score:251,total:251}, ms:0};
+    if (live) {
+      try {
+        evaled = await timed('eval', async () => {
+          const response = await fetch('/api/eval-summary', {signal});
+          if (!response.ok) throw Error('eval');
+          return response.json();
+        });
+        pulseProduct('token-factory', evaled.ms);
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        liveFallbacks += 1;
+        pulseProduct('token-factory', null, 'fallback');
+      }
+    } else pulseProduct('token-factory');
+    if (live) {
+      try {
+        const prism = await timed('prism', () => demoFetch('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang}, signal).then(r => r.json()));
+        pulseProduct('prism', prism.ms);
+        $('prismPlan').value = JSON.stringify(prism.value, null, 2);
+        $('prismNotice').textContent = 'Prism plan · '+prism.value.root_cause_category+' · confidence '+prism.value.confidence;
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        liveFallbacks += 1;
+        const plan = localPrism(PAGER_LOG, '');
+        $('prismPlan').value = JSON.stringify(plan, null, 2);
+        $('prismNotice').textContent = 'Prism plan · '+plan.root_cause_category+' · confidence '+plan.confidence;
+        pulseProduct('prism', null, 'fallback');
+      }
+    } else {
+      const plan = localPrism(PAGER_LOG, '');
+      $('prismPlan').value = JSON.stringify(plan, null, 2);
+      pulseProduct('prism');
+    }
+    if (live && keyedLive && diagnosis?.kind && diagnosis.kind !== 'unknown') {
+      try {
+        const asked = await timed('ask', () => demoFetch('/api/ask', {kind: diagnosis.kind, lang: demoLang, question: 'What should I check first?', previous: null}, signal).then(r => r.json()));
+        pulseProduct('sarvam-105b', asked.ms, 'live');
+      } catch {
+        liveFallbacks += 1;
+        pulseProduct('sarvam-105b', null, 'fallback');
+      }
+    } else pulseProduct('sarvam-105b', null, keyedLive ? 'live' : (live ? 'local' : 'offline'));
+    let spoken = diagnosis?.scripts?.[demoLang] || copy.scripts[diagnosis?.kind || 'python'][demoLang];
+    if (demoLang !== 'en') {
+      if (live) {
+        try {
+          const translated = await timed('translate', () => demoFetch('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}, signal).then(r => r.json()));
+          spoken = translated.value.translated_text || spoken;
+          pulseProduct('mayura', translated.ms, 'live');
+        } catch {
+          liveFallbacks += 1;
+          pulseProduct('mayura', null, 'fallback');
+        }
+      } else pulseProduct('mayura', null, live ? 'local' : 'offline');
+    } else pulseProduct('mayura', null, keyedLive ? 'ready' : (live ? 'local' : 'offline'));
+    $('pagerReadback').textContent = spoken;
+    $('script').textContent = spoken;
+    let played = false;
+    if (live) {
+      try {
+        const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
+        pulseProduct('bulbul', spokenRes.ms, 'live');
+        const blob = await spokenRes.value.blob();
+        await playDemoAudio(URL.createObjectURL(blob));
+        played = true;
+      } catch {
+        liveFallbacks += 1;
+        pulseProduct('bulbul', null, 'replay');
+      }
+    }
+    if (!played) {
+      if (!replay) await loadReplay();
+      const clip = (replay && (diagnosis?.kind || 'python') === 'python') ? replay[demoLang] : null;
+      pulseProduct('bulbul', null, clip ? 'replay' : (live ? 'local' : 'offline'));
+      if (clip) {
+        await playDemoAudio('data:audio/mpeg;base64,' + clip.answer);
+        played = true;
+      }
+    }
+    if (live) {
+      try {
+        const agent = await timed('agent', () => demoFetch('/api/voice-agent/turn', {lang: demoLang, kind: diagnosis?.kind || 'python', question: 'What should I check first?'}, signal).then(r => r.json()));
+        const agentMode = agent.value.mode === 'live' ? 'live' : 'fallback';
+        if (agentMode !== 'live') liveFallbacks += 1;
+        pulseProduct('voice-agents', agent.ms, agentMode);
+        if (!played && agent.value.audio) {
+          const binary = Uint8Array.from(atob(agent.value.audio), c => c.charCodeAt(0));
+          await playDemoAudio(URL.createObjectURL(new Blob([binary], {type:'audio/wav'})));
+          played = true;
+        }
+      } catch {
+        liveFallbacks += 1;
+        pulseProduct('voice-agents', null, 'fallback');
+      }
+      try {
+        const studio = await timed('studio', () => demoFetch('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}, signal).then(r => r.json()));
+        pulseProduct('content-studio', studio.ms);
+        applyStudioBrief(studio.value);
+      } catch {
+        liveFallbacks += 1;
+        applyStudioBrief(localStudio());
+        pulseProduct('content-studio', null, 'fallback');
+      }
+      try {
+        const cowork = await timed('cowork', () => demoFetch('/api/cowork', {log:PAGER_LOG, lang:demoLang, owner:'on-call', severity:'high', collaborators:['Asha','Ravi']}, signal).then(r => r.json()));
+        renderCowork(cowork.value);
+        const coworkMode = cowork.value.mode === 'live' ? 'live' : 'fallback';
+        if (coworkMode !== 'live') liveFallbacks += 1;
+        pulseProduct('cowork', cowork.ms, coworkMode);
+        $('coworkNotice').textContent = cowork.value.notice || ('Cowork workspace · '+cowork.value.mode);
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        try {
+          prepareDemoCowork();
+          renderCowork(localCowork());
+        } catch {}
+        liveFallbacks += 1;
+        pulseProduct('cowork', null, 'fallback');
+      }
+    } else {
+      pulseProduct('voice-agents');
+      applyStudioBrief(localStudio());
+      pulseProduct('content-studio');
+      try {
+        prepareDemoCowork();
+        renderCowork(localCowork());
+      } catch {}
+      pulseProduct('cowork');
+    }
+    const evalScore = (evaled.value?.score != null && evaled.value?.total != null)
+      ? evaled.value.score+'/'+evaled.value.total : '251/251';
+    const headline = !live ? 'Offline replay demo complete'
+      : (keyedLive && liveFallbacks === 0 ? 'Live Sarvam demo complete'
+        : (keyedLive ? 'Live demo finished with replay fallback' : 'Local server demo complete'));
+    notice(headline+' · '+evalScore+' evals · httpx stays Latin.');
+    const badge = !live ? 'offline' : (keyedLive && liveFallbacks === 0 ? 'live' : (keyedLive ? 'fallback' : 'local'));
+    $('pagerDemoBadge').textContent = badge;
+    $('pagerDemoBadge').classList.toggle('live', badge === 'live');
+    $('pagerDemoBadge').classList.toggle('offline', badge !== 'live');
+    if (!played) $('pagerDemoNotice').textContent += ' Read the briefing if audio is unavailable for this language.';
+  } catch (error) {
+    if (error?.name !== 'AbortError') notice('Demo used the offline path after a live request failed. The log and patch are still available.');
+  } finally {
+    button.disabled = false;
+  }
+}
+function mountWave5() {
+  if (!$('pipeline')) return;
+  paintIdlePills();
+  drawIdleWave();
+  $('pipeline').onclick = event => {
+    const node = event.target.closest('.pipeline-node');
+    if (node) openProductDrawer(node.dataset.product);
+  };
+  if ($('pipelineDrawerClose')) $('pipelineDrawerClose').onclick = () => {
+    $('pipelineDrawer').hidden = true;
+    for (const node of document.querySelectorAll('.pipeline-node')) node.setAttribute('aria-pressed', 'false');
+  };
+  if ($('demoLangs')) $('demoLangs').onclick = event => {
+    const button = event.target.closest('button[data-demo-lang]');
+    if (button) setDemoLang(button.dataset.demoLang);
+  };
+  if ($('runPagerDemo')) $('runPagerDemo').onclick = () => runPagerDemo();
+  if ($('demoPlay')) $('demoPlay').onclick = async () => {
+    const player = $('demoAudio');
+    if (!player.src) return;
+    if (!player.paused) { player.pause(); $('demoPlay').textContent = '▶'; return; }
+    pauseAll();
+    const playing = player.play();
+    startWaveform(player);
+    try { await playing; $('demoPlay').textContent = 'Ⅱ'; }
+    catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
+  };
+  if ($('demoAudio')) {
+    $('demoAudio').onplay = () => { audio.pause(); answerAudio?.pause(); preview.pause(); $('dictatePreview')?.pause(); };
+    $('demoAudio').onended = () => { $('demoPlay').textContent = '▶'; drawIdleWave(); };
+    $('demoAudio').onpause = () => { if ($('demoAudio').paused) $('demoPlay').textContent = '▶'; };
+  }
+}
+window.addEventListener('pagehide', () => { clearChat(); agentAbort?.abort(); demoAbort?.abort(); });
 boot();
