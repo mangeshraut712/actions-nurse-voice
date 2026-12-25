@@ -5,3 +5,5 @@
 !ACTIONS-NURSE-LICENSE
 !public/
 !tests/
+!checks/
+!checks/offline.py
