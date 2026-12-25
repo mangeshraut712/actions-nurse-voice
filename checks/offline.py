@@ -34,7 +34,10 @@ def check_replay(folder):
     html = (ROOT / "replay.html").read_text(encoding="utf-8")
     match = re.search(r"const data = (\{.*\});", html)
     require(match is not None, "Replay data missing")
-    data = json.loads(match.group(1))
+    try:
+        data = json.loads(match.group(1))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Replay data is invalid JSON") from exc
     require(set(data) == LANGUAGES, "Unexpected replay languages")
     for lang, item in sorted(data.items()):
         for role in ("question", "answer"):
@@ -44,8 +47,9 @@ def check_replay(folder):
                 "ffprobe", "-v", "error", "-show_entries",
                 "stream=codec_name:format=duration", "-of", "json", str(clip)
             ], timeout=30))
-            duration = float(probe["format"]["duration"])
-            require(probe["streams"][0]["codec_name"] == "mp3" and duration > 0,
+            streams = probe.get("streams") or []
+            duration = float(probe.get("format", {}).get("duration", 0))
+            require(bool(streams) and streams[0].get("codec_name") == "mp3" and duration > 0,
                     f"Invalid {lang} {role} clip")
             subprocess.run([
                 "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(clip),
@@ -120,4 +124,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
