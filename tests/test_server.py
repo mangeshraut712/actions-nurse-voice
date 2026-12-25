@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 import server
+from copybook import LANGUAGES, SCRIPTS
 
 
 class VoiceTests(unittest.TestCase):
@@ -25,8 +26,10 @@ class VoiceTests(unittest.TestCase):
 
     def test_templates(self):
         self.assertEqual(len(server.SCRIPTS), 5)
+        expected = set(LANGUAGES)
+        self.assertEqual(expected, {"en", "hi", "mr", "bn", "ta", "te", "gu", "kn", "ml", "pa"})
         for scripts in server.SCRIPTS.values():
-            self.assertEqual(set(scripts), {"en","mr","hi"})
+            self.assertEqual(set(scripts), expected)
             self.assertTrue(all(0 < len(s) <= 500 for s in scripts.values()))
 
     def test_input_limits(self):
@@ -58,11 +61,22 @@ class VoiceTests(unittest.TestCase):
         threading.Thread(target=http.serve_forever,daemon=True).start()
         self.addCleanup(http.server_close)
         self.addCleanup(http.shutdown)
-        for route,status in [("/",200),("/app.js",200),("/style.css",200),("/key",404),("/settings.json",404),("/diagnose",403)]:
+        for route,status in [("/",200),("/app.js",200),("/style.css",200),("/copybook.json",200),
+                             ("/status.json",200),("/api/status",200),("/replay.html",200),
+                             ("/key",404),("/settings.json",404),("/diagnose",403)]:
             c = HTTPConnection(*http.server_address)
             c.request("POST" if route=="/diagnose" else "GET",route,headers={"Host":f"localhost:{server.PORT}"})
             r = c.getresponse()
-            self.assertEqual(r.status,status)
+            self.assertEqual(r.status,status, route)
             self.assertEqual(r.getheader("Cache-Control"),"no-store")
             r.read()
             c.close()
+
+    def test_latin_identifiers_stay_searchable(self):
+        self.assertIn("httpx", SCRIPTS["python"]["ta"])
+        self.assertIn("TS2305", SCRIPTS["typescript"]["ml"])
+        self.assertIn("package.json", SCRIPTS["npm"]["bn"])
+        self.assertIn("ENOSPC", SCRIPTS["disk"]["pa"])
+        for lang in LANGUAGES:
+            self.assertIn("httpx", SCRIPTS["python"][lang])
+            self.assertTrue(SCRIPTS["python"][lang].isascii() is False or lang == "en")

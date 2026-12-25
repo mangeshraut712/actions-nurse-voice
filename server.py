@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import secrets
 import time
 import threading
@@ -13,13 +14,28 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from copybook import SCRIPTS
+from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, UI, public_copy
 from rules import diagnose
 
 ROOT = Path(__file__).parent
 CONFIG = Path(os.getenv("VOICE_CONFIG", "/run/voice"))
 PORT = int(os.getenv("PORT", "8787"))
 lock = threading.Lock()
+LANG_KEYS = tuple(LANGUAGES)
+DEFAULT_SPEAKERS = {"bulbul:v4-flash": "shubh_enhi_ads", "bulbul:v3": "shubh"}
+TECH_TOKEN = re.compile(
+    r"`[^`]+`"
+    r"|'[^'\n]+'"
+    r'|"[^"\n]+"'
+    r"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b"
+    r"|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b"
+    r"|\b(?:package\.json|package-lock\.json)\b"
+    r"|\b[A-Za-z_][\w]*[A-Z][\w]*\b"
+    r"|\b[a-z]+(?:_[a-z0-9]+)+\b"
+    r"|(?:[A-Za-z]:)?(?:\./|\../|/)?(?:[\w.-]+/)+[\w.-]+"
+    r"|\b(?:httpx|lodash|pytest|npm|tsc)\b"
+)
+DOC_TERMINAL = {"completed", "partially_completed", "failed", "rejected"}
 
 
 class VoiceError(Exception):
@@ -36,14 +52,47 @@ def api_key():
     raise VoiceError("setup")
 
 
+def _printable(value):
+    return isinstance(value, str) and value.isascii() and value.isprintable() and value.strip()
+
+
+def resolve_voices(data):
+    model = data["model"]
+    voices = data.get("voices") or {}
+    if not isinstance(voices, dict):
+        raise VoiceError("setup")
+    fallback = data.get("default_speaker") or DEFAULT_SPEAKERS.get(model)
+    if fallback is not None and not _printable(fallback):
+        raise VoiceError("setup")
+    resolved = {}
+    for lang in LANG_KEYS:
+        speaker = voices.get(lang) or fallback
+        if speaker is None and lang in ("en", "mr", "hi"):
+            speaker = voices.get(lang)
+        if not _printable(speaker):
+            if lang in ("en", "mr", "hi"):
+                raise VoiceError("setup")
+            speaker = voices.get("en") or voices.get("hi") or voices.get("mr")
+        if not _printable(speaker):
+            raise VoiceError("setup")
+        resolved[lang] = speaker.strip()
+    for key, value in voices.items():
+        if key in LANG_KEYS and not _printable(value):
+            raise VoiceError("setup")
+    return resolved
+
+
 def settings():
     try:
         key = api_key()
         data = json.loads((CONFIG / "settings.json").read_text())
-        fields = [key, data["model"], *(data["voices"][k] for k in ("en", "mr", "hi"))]
-        if all(isinstance(x, str) and x.isascii() and x.isprintable() and x.strip() for x in fields):
-            return key, data
-    except (OSError, ValueError, KeyError, TypeError):
+        if not _printable(data["model"]):
+            raise VoiceError("setup")
+        resolved = resolve_voices(data)
+        filled = dict(data)
+        filled["voices"] = resolved
+        return key, filled
+    except (OSError, ValueError, KeyError, TypeError, VoiceError):
         pass
     raise VoiceError("setup")
 
@@ -53,14 +102,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-@lru_cache(maxsize=15)
+@lru_cache(maxsize=50)
 def synthesize(kind, lang):
     key, config = settings()
     return speak_text(SCRIPTS[kind][lang], lang, key, config)
 
 
 def speak_text(text, lang, key, config):
-    payload = dict(text=text, language_code=f"{lang}-IN",
+    payload = dict(text=text, language_code=LANGUAGE_CODES[lang],
                    model=config["model"], speaker=config["voices"][lang])
     req = urllib.request.Request("https://api.sarvam.ai/text-to-speech",
                                  json.dumps(payload).encode(),
@@ -81,19 +130,20 @@ def speak_text(text, lang, key, config):
         raise VoiceError("service") from None
 
 
-
-LANGUAGES = {"mr": "Marathi", "hi": "Hindi", "en": "English"}
 turns = {}
 turn_lock = threading.Lock()
 
 
-def request_json(path, body, content_type):
+def request_json(path, body, content_type, method="POST", timeout=45, limit=256000):
     key = api_key()
-    req = urllib.request.Request("https://api.sarvam.ai/" + path, body,
-                                 {"api-subscription-key": key, "Content-Type": content_type})
+    headers = {"api-subscription-key": key}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request("https://api.sarvam.ai/" + path, body, headers, method=method)
     try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=45) as response:
-            return json.loads(response.read(256000))
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
+            raw = response.read(limit)
+            return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
         raise VoiceError({401: "auth", 402: "balance", 403: "access",
                           429: "limit"}.get(exc.code, "service")) from None
@@ -101,8 +151,8 @@ def request_json(path, body, content_type):
         raise VoiceError("service") from None
 
 
-def transcribe(lang, encoded):
-    if lang not in LANGUAGES or not isinstance(encoded, str):
+def decode_audio(encoded):
+    if not isinstance(encoded, str):
         raise ValueError
     audio = base64.b64decode(encoded, validate=True)
     if len(audio) > 2_000_000 or len(audio) < 44:
@@ -115,14 +165,26 @@ def transcribe(lang, encoded):
         ext = "wav"
     else:
         raise ValueError
+    return audio, ext
+
+
+def multipart(fields, audio, ext, filename="question"):
     boundary = secrets.token_hex(24)
-    fields = {"language_code": lang + "-IN", "mode": "transcribe", "model": "saaras:v4"}
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
              for k, v in fields.items()]
     parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-                 f'filename="question.{ext}"\r\nContent-Type: audio/{ext}\r\n\r\n')
+                 f'filename="{filename}.{ext}"\r\nContent-Type: audio/{ext}\r\n\r\n')
     body = "".join(parts).encode() + audio + f"\r\n--{boundary}--\r\n".encode()
-    obj = request_json("speech-to-text", body, "multipart/form-data; boundary=" + boundary)
+    return body, "multipart/form-data; boundary=" + boundary
+
+
+def transcribe(lang, encoded):
+    if lang not in LANGUAGES or not isinstance(encoded, str):
+        raise ValueError
+    audio, ext = decode_audio(encoded)
+    fields = {"language_code": LANGUAGE_CODES[lang], "mode": "transcribe", "model": "saaras:v4"}
+    body, mime = multipart(fields, audio, ext)
+    obj = request_json("speech-to-text", body, mime)
     text = obj.get("transcript") if isinstance(obj, dict) else None
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 500:
         raise VoiceError("transcript")
@@ -154,7 +216,10 @@ def ask(kind, lang, question, previous):
               " Answer only related questions in two short spoken sentences under 300 characters. "
               "Offer one safe inspection and how to interpret it. No commands, code, formatting, "
               "links or secrets. Never assume a specific cause, file, name or access to the log. "
-              "If the clue is insufficient ask for the first sanitized error.")
+              "If the clue is insufficient ask for the first sanitized error. "
+              "Keep every package, module, symbol, file path, error code and exit code in exact "
+              "Latin script. Never transliterate identifiers such as httpx, TS2305, ENOSPC, "
+              "package.json or tests/test_app.py.")
     prompt += " Focus on ONE check. Use at most 30 words. Never request raw logs."
     if lang == "mr":
         prompt += " In Marathi use बिल्ड or जॉब for a CI job, never नोकरी."
@@ -186,9 +251,263 @@ def ask(kind, lang, question, previous):
     return {"answer": answer, "turn": token}
 
 
+def protect_tokens(text):
+    held = []
+
+    def stash(match):
+        held.append(match.group(0))
+        return f" TKN{len(held) - 1}TKN "
+
+    return TECH_TOKEN.sub(stash, text), held
+
+
+def restore_tokens(text, held):
+    for index, token in enumerate(held):
+        for marker in (f"TKN{index}TKN", f"TKN {index} TKN", f"tkn{index}tkn"):
+            if marker in text:
+                text = text.replace(marker, token)
+                break
+        else:
+            if token not in text:
+                text = text.rstrip() + " " + token
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def lang_code(value, allow_auto=False):
+    if allow_auto and value in (None, "auto"):
+        return "auto"
+    if value in LANGUAGES:
+        return LANGUAGE_CODES[value]
+    if value in CODE_TO_LANG:
+        return value
+    raise ValueError
+
+
+def detect_language(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError
+    obj = request_json("text-lid", json.dumps({"input": text.strip()}).encode(), "application/json")
+    code = obj.get("language_code") if isinstance(obj, dict) else None
+    script = obj.get("script_code") if isinstance(obj, dict) else None
+    lang = CODE_TO_LANG.get(code)
+    return {"language_code": code, "script_code": script, "lang": lang,
+            "supported": lang in LANGUAGES}
+
+
+def translate_text(text, source, target, model="mayura:v1"):
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError
+    if model not in ("mayura:v1", "sarvam-translate:v1"):
+        raise ValueError
+    source_code = lang_code(source, allow_auto=True)
+    target_code = lang_code(target)
+    if source_code == target_code:
+        return {"translated_text": text.strip(), "source_language_code": source_code,
+                "target_language_code": target_code, "model": model}
+    masked, held = protect_tokens(text.strip())
+    payload = {"input": masked, "source_language_code": source_code,
+               "target_language_code": target_code, "model": model,
+               "mode": "formal", "numerals_format": "international"}
+    obj = request_json("translate", json.dumps(payload).encode(), "application/json")
+    translated = obj.get("translated_text") if isinstance(obj, dict) else None
+    if not isinstance(translated, str) or not translated.strip():
+        raise VoiceError("translate")
+    restored = restore_tokens(translated, held)
+    return {"translated_text": restored, "source_language_code": obj.get("source_language_code", source_code),
+            "target_language_code": target_code, "model": model, "preserved": held}
+
+
+def speech_translate(audio, ext):
+    fields = {"model": "saaras:v3"}
+    body, mime = multipart(fields, audio, ext, filename="dictate")
+    obj = request_json("speech-to-text-translate", body, mime)
+    text = obj.get("transcript") if isinstance(obj, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise VoiceError("transcript")
+    return text.strip(), obj.get("language_code")
+
+
+def incident_note(kind, line, evidence, transcript, english):
+    heading = {
+        "python": "Missing Python module",
+        "typescript": "Missing TypeScript export",
+        "npm": "npm lockfile mismatch",
+        "disk": "Runner disk full",
+        "unknown": "Unrecognized CI failure",
+    }[kind]
+    match = f"Line {line}: {evidence}" if line and evidence else "No recognized signature in the local log."
+    return (
+        f"## CI incident: {heading}\n\n"
+        f"**Matched evidence:** {match}\n\n"
+        f"**Dictated note:** {transcript}\n\n"
+        f"**English summary:** {english}\n\n"
+        "Please keep package names, file paths and error codes unchanged when investigating."
+    )
+
+
+def dictate(audio_b64, lang, log):
+    if lang not in LANGUAGES and lang not in (None, "unknown", "auto"):
+        raise ValueError
+    audio, ext = decode_audio(audio_b64)
+    language_code = "unknown" if lang in (None, "unknown", "auto") else LANGUAGE_CODES[lang]
+    fields = {"language_code": language_code, "mode": "transcribe", "model": "saaras:v4"}
+    body, mime = multipart(fields, audio, ext, filename="dictate")
+    native = request_json("speech-to-text", body, mime)
+    transcript = native.get("transcript") if isinstance(native, dict) else None
+    if not isinstance(transcript, str) or not 0 < len(transcript.strip()) <= 2000:
+        raise VoiceError("transcript")
+    transcript = transcript.strip()
+    translate_fields = {"language_code": language_code, "mode": "translate", "model": "saaras:v4"}
+    tbody, tmime = multipart(translate_fields, audio, ext, filename="dictate")
+    translated = request_json("speech-to-text", tbody, tmime)
+    english_v4 = translated.get("transcript") if isinstance(translated, dict) else None
+    english_legacy, detected = speech_translate(audio, ext)
+    english = (english_v4 or english_legacy or transcript).strip()
+    kind, line, evidence = "unknown", None, None
+    if isinstance(log, str) and log.strip():
+        if len(log) > 12000:
+            raise ValueError
+        kind, line = diagnose(log)
+        if line:
+            evidence = re.sub(r"\x1b\[[0-9;]*m", "", log.splitlines()[line - 1])
+    detected_lang = CODE_TO_LANG.get(native.get("language_code") or detected)
+    note = incident_note(kind, line, evidence, transcript, english)
+    return {"transcript": transcript, "english": english, "legacy_english": english_legacy,
+            "language_code": native.get("language_code") or detected, "lang": detected_lang,
+            "kind": kind, "line": line, "evidence": evidence, "note": note}
+
+
+def extract_log_text(filename, raw):
+    name = (filename or "").lower()
+    if name.endswith(".json"):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError from exc
+        if isinstance(data, str):
+            return data
+        if isinstance(data, dict):
+            for key in ("log", "logs", "output", "text", "message", "content"):
+                value = data.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value
+            return json.dumps(data, ensure_ascii=False)
+        if isinstance(data, list):
+            return "\n".join(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+                             for item in data)
+        raise ValueError
+    return raw
+
+
+def document_text_from_results(obj):
+    chunks = []
+    documents = obj.get("documents") if isinstance(obj, dict) else None
+    if isinstance(documents, list):
+        for document in documents:
+            for page in document.get("pages") or []:
+                blocks = sorted(page.get("blocks") or [], key=lambda block: block.get("reading_order") or 0)
+                for block in blocks:
+                    text = block.get("text")
+                    if isinstance(text, str) and text.strip():
+                        chunks.append(text.strip())
+    if not chunks and isinstance(obj.get("text"), str):
+        chunks.append(obj["text"])
+    return "\n".join(chunks)
+
+
+def parse_pdf(pdf_bytes, lang):
+    if not pdf_bytes.startswith(b"%PDF"):
+        raise ValueError
+    language = LANGUAGE_CODES.get(lang, "en-IN")
+    boundary = secrets.token_hex(24)
+    fields = {"language": language, "output_format": "md", "content_type": "printed",
+              "digital_text": "true"}
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+             for k, v in fields.items()]
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                 f'filename="build-report.pdf"\r\nContent-Type: application/pdf\r\n\r\n')
+    body = "".join(parts).encode() + pdf_bytes + f"\r\n--{boundary}--\r\n".encode()
+    job = request_json("doc-ai/v1/job/parse", body, "multipart/form-data; boundary=" + boundary, timeout=90)
+    job_id = job.get("job_id") if isinstance(job, dict) else None
+    if not isinstance(job_id, str) or not job_id:
+        raise VoiceError("document")
+    status = job.get("status")
+    deadline = time.monotonic() + 40
+    while status not in DOC_TERMINAL:
+        if time.monotonic() > deadline:
+            raise VoiceError("document")
+        time.sleep(float(os.getenv("DOC_AI_POLL_SECONDS", "1")))
+        info = request_json(f"doc-ai/v1/job/{job_id}/status", None, None, method="GET")
+        status = info.get("status")
+    if status not in {"completed", "partially_completed"}:
+        raise VoiceError("document")
+    results = request_json(f"doc-ai/v1/job/{job_id}/results", None, None, method="GET", limit=1_000_000)
+    text = document_text_from_results(results)
+    if not text.strip():
+        raise VoiceError("document")
+    return text[:12000], job_id
+
+
+def analyze_document(filename, content, encoding, lang, log):
+    if not isinstance(filename, str) or not filename.strip() or len(filename) > 200:
+        raise ValueError
+    if lang not in LANGUAGES:
+        raise ValueError
+    name = filename.lower()
+    notice = ("Text, log and JSON reports are parsed on this device. "
+              "A PDF is sent to Sarvam Document AI only when a local API key is configured.")
+    if name.endswith((".txt", ".log", ".json")):
+        if encoding == "base64":
+            raw = base64.b64decode(content, validate=True).decode("utf-8")
+        elif isinstance(content, str):
+            raw = content
+        else:
+            raise ValueError
+        text = extract_log_text(filename, raw)
+        if not text.strip() or len(text) > 12000:
+            raise ValueError
+        kind, line = diagnose(text)
+        return {"kind": kind, "line": line, "scripts": SCRIPTS[kind], "log": text,
+                "source": "local", "filename": filename, "notice": notice, "privacy": "local"}
+    if name.endswith(".pdf"):
+        try:
+            api_key()
+        except VoiceError:
+            return {"kind": "unknown", "line": None, "scripts": SCRIPTS["unknown"],
+                    "source": "fallback", "filename": filename, "privacy": "local",
+                    "notice": ("No local Sarvam API key is configured, so the PDF stayed on this device. "
+                               "Paste extracted text or upload a .txt, .log or .json report instead.")}
+        if encoding != "base64" or not isinstance(content, str):
+            raise ValueError
+        pdf_bytes = base64.b64decode(content, validate=True)
+        if len(pdf_bytes) > 2_000_000:
+            raise ValueError
+        text, job_id = parse_pdf(pdf_bytes, lang)
+        kind, line = diagnose(text)
+        return {"kind": kind, "line": line, "scripts": SCRIPTS[kind], "log": text,
+                "source": "document-ai", "filename": filename, "job_id": job_id,
+                "notice": notice, "privacy": "document-ai"}
+    raise ValueError
+
+
+def diagnosis_payload(log):
+    if not isinstance(log, str) or not log.strip() or len(log) > 12000:
+        raise ValueError
+    kind, line = diagnose(log)
+    return {"kind": kind, "line": line, "scripts": SCRIPTS[kind],
+            "prompts": PROMPTS, "ui": UI, "languages": LANGUAGES}
+
+
+def canonical_route(route):
+    if route.startswith("/api/"):
+        return "/" + route[5:]
+    return route
+
+
 def dispatch(route, data):
     if not isinstance(data, dict):
         raise ValueError
+    route = canonical_route(route)
     if route == "/transcribe" and set(data) == {"lang", "audio"}:
         return transcribe(data["lang"], data["audio"])
     if route == "/ask" and set(data) == {"kind", "lang", "question", "previous"}:
@@ -197,17 +516,22 @@ def dispatch(route, data):
         _, lang, _, answer = lookup(data["turn"])
         return speak_text(answer, lang, *settings())
     if route == "/diagnose" and set(data) == {"log"}:
-        log = data["log"]
-        if not isinstance(log, str) or not log.strip() or len(log) > 12000:
-            raise ValueError
-        kind, line = diagnose(log)
-        return {"kind": kind, "line": line, "scripts": SCRIPTS[kind]}
+        return diagnosis_payload(data["log"])
     if route == "/speak" and set(data) == {"kind", "lang"}:
         kind, lang = data["kind"], data["lang"]
         if kind not in SCRIPTS or lang not in SCRIPTS[kind]:
             raise ValueError
         with lock:
             return synthesize(kind, lang)
+    if route == "/translate" and set(data) <= {"text", "source", "target", "model"} and {"text", "source", "target"} <= set(data):
+        return translate_text(data["text"], data["source"], data["target"], data.get("model", "mayura:v1"))
+    if route == "/detect-language" and set(data) == {"text"}:
+        return detect_language(data["text"])
+    if route == "/dictate" and set(data) <= {"audio", "lang", "log"} and "audio" in data:
+        return dictate(data["audio"], data.get("lang"), data.get("log"))
+    if route == "/analyze-document" and set(data) <= {"filename", "content", "encoding", "lang", "log"} and {"filename", "content"} <= set(data):
+        return analyze_document(data["filename"], data["content"], data.get("encoding", "text"),
+                                data.get("lang", "en"), data.get("log"))
     raise ValueError
 
 
@@ -221,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         try:
@@ -235,15 +559,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_data({}, 403)
-        if self.path == "/status":
+        if self.path in ("/status", "/api/status", "/status.json"):
             try:
                 settings()
                 ready = True
             except VoiceError:
                 ready = False
-            return self.send_data({"configured": ready})
+            try:
+                api_key()
+                keyed = True
+            except VoiceError:
+                keyed = False
+            return self.send_data({"configured": ready, "live": True, "keyed": keyed,
+                                   "languages": list(LANG_KEYS), "mode": "live"})
+        if self.path in ("/copybook", "/api/copybook"):
+            return self.send_data(public_copy())
         files = {"/": ("index.html", "text/html; charset=utf-8"),
-                 "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+                 "/index.html": ("index.html", "text/html; charset=utf-8"),
+                 "/app.js": ("app.js", "text/javascript"),
+                 "/style.css": ("style.css", "text/css"),
+                 "/copybook.json": ("copybook.json", "application/json"),
+                 "/status.json": ("status.json", "application/json")}
+        if self.path == "/replay.html":
+            return self.send_data((ROOT / "replay.html").read_bytes(), mime="text/html; charset=utf-8")
         if self.path not in files:
             return self.send_data({}, 404)
         name, mime = files[self.path]
@@ -254,10 +592,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data({}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= (2700000 if self.path == "/transcribe" else 65536) or self.headers.get_content_type() != "application/json":
+            route = canonical_route(self.path)
+            limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document") else 65536
+            if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError
             result = dispatch(self.path, json.loads(self.rfile.read(size)))
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, json.JSONDecodeError):
             return self.send_data({"error": "invalid"}, 400)
         except VoiceError as exc:
             return self.send_data({"error": str(exc)}, 503)
