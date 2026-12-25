@@ -22,7 +22,7 @@ RATE_LIMIT = 30
 RATE_WINDOW = 600
 LOCAL_ROUTES = {"/diagnose", "/status", "/eval-summary", "/copybook", "/prism/diagnose",
                 "/content-studio/brief", "/transliterate", "/translate-document",
-                "/voice-agent/turn"}
+                "/voice-agent/turn", "/cowork"}
 LARGE_ROUTES = {"/transcribe", "/dictate", "/analyze-document", "/doc-parse",
                 "/translate-document", "/voice-agent/turn"}
 hits = {}

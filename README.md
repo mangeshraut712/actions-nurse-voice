@@ -28,6 +28,7 @@ flowchart LR
     Prism[Sarvam Prism planner]
     Studio[Content Studio briefs]
     Agent[Voice Agent sessions]
+    Cowork[Cowork incident workspace]
   end
   subgraph sarvam [Sarvam AI]
     Chat["Sarvam 105B /v2/chat/completions"]
@@ -45,6 +46,7 @@ flowchart LR
   API --> Prism
   API --> Studio
   API --> Agent
+  API --> Cowork
   API --> Chat
   API --> STT
   API --> TTS
@@ -55,27 +57,30 @@ flowchart LR
 
 `api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
-## Ten Sarvam capabilities
+## Eleven Sarvam capabilities
 
 | Product | What CI Readback uses | App endpoint | Code path | Sarvam endpoint |
 | --- | --- | --- | --- | --- |
-| Sarvam 105B | Follow-up coaching and structured triage | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose` | `server.py` `ask()`, `voice_agent_turn()`, `prism_diagnose()` | `POST /v2/chat/completions` · `sarvam-105b-conversations` |
+| Sarvam 105B | Follow-up coaching, structured triage and Cowork planning | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose`, `POST /api/cowork` | `server.py` `ask()`, `voice_agent_turn()`, `prism_diagnose()`, `cowork_incident()` | `POST /v2/chat/completions` · `sarvam-105b` / `sarvam-105b-conversations` |
 | Token Factory | 10-language evaluation and token budgets | `GET /api/eval-summary` | `evals/run_eval.py`, `triage.py` `estimate_tokens()` | Offline harness; optional `--live` |
 | Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | `triage.py` `prism_plan()`, `server.py` `prism_diagnose()` | Local rules plus optional 105B localization |
 | Saaras | Speech to text | `POST /api/transcribe` | `server.py` `transcribe()` | `POST /speech-to-text` · `saaras:v4` |
 | Bulbul | Spoken briefings and readback | `POST /api/speak`, `POST /api/listen` | `server.py` `synthesize()`, `speak_text()` | `POST /text-to-speech` · `bulbul:v4-flash` |
 | Dictate | Incident-note dictation | `POST /api/dictate` | `server.py` `dictate()` | Saaras v4 plus `POST /speech-to-text-translate` |
-| Mayura / Sarvam Translate | Briefing translation with Latin identifiers restored | `POST /api/translate` | `server.py` `translate_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
+| Mayura / Sarvam Translate | Briefing translation and Cowork handoff localization | `POST /api/translate`, `POST /api/cowork` | `server.py` `translate_text()`, `localize_cowork_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
 | Document AI | PDF build-report parse jobs | `POST /api/analyze-document` | `server.py` `parse_pdf()`, `analyze_document()` | `POST /doc-ai/v1/job/parse`, status and results |
 | Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | `server.py` `voice_agent_turn()` | Saaras v4 → 105B Conversations → Bulbul v4-flash |
 | Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | `triage.py` `content_brief()`, `server.py` `studio_brief()` | Local brief plus optional Bulbul WAV |
+| Cowork | Collaborative CI-incident workspace, checklist and team handoff | `POST /api/cowork` | `triage.py` `cowork_workspace()`, `server.py` `cowork_incident()` | Sarvam 105B `POST /v2/chat/completions` plus Mayura `POST /translate` |
 
-Supporting routes used by the same 10-product loop: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
+Supporting routes used by the same 11-product loop: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
+
+`GET /api/status` lists all 11 products in `products` and reports `product_count: 11`.
 
 Each product has two verified paths:
 
 - Live: `SARVAM_API_KEY` is configured, `/api/status` reports `keyed: true`, and the handler calls the official Sarvam endpoint.
-- Replay: no key, or a live call fails. The same function returns the reviewed copybook, local transliteration, Prism JSON, Content Studio Markdown, or voice-agent briefing.
+- Replay: no key, or a live call fails. The same function returns the reviewed copybook, local transliteration, Prism JSON, Content Studio Markdown, voice-agent briefing, or Cowork workspace.
 
 ## 10-language coverage
 
@@ -119,7 +124,9 @@ Verified with `python evals/run_eval.py --offline`:
 2. Confirm the header badge reads **Live Sarvam** or **Offline replay**.
 3. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
 4. Switch among all 10 language buttons.
-5. Call `GET /api/status`, `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
+5. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
+6. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
+7. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
 
 ## Try it locally
 
@@ -148,7 +155,7 @@ The Vercel site serves `public/` at `/` through `vercel.json` rewrites and sends
 - plays the recorded Sarvam replay for the Python sample in English, Hindi and Marathi
 - builds a copyable incident note
 - transliterates locally while preserving Latin identifiers
-- runs a voice-agent turn, Content Studio Markdown brief and Prism JSON plan from the reviewed copybook
+- runs a voice-agent turn, Content Studio Markdown brief, Prism JSON plan and Cowork workspace from the reviewed copybook
 
 Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled until `/api/status` reports a configured key, or the local Docker server is running. If a live Sarvam call fails, transliteration, document translation and voice-agent turns fall back to those local implementations so identifiers such as `httpx` stay visible.
 
@@ -164,7 +171,8 @@ Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled
 8. Use **Document translation** for a `.txt`, `.log` or `.md` note. Without a key the file stays on this device.
 9. Use **Hands-free CI triage** for a voice-agent turn. **Cancel turn** stops playback and drops the session.
 10. Use **Content Studio** to generate a Markdown postmortem and optional WAV, then **Sarvam Prism** to render the structured remediation plan.
-11. For **Listen to answer** and the original briefing, configure speech output below.
+11. Use **Cowork** to open a collaborative incident workspace with an assigned checklist, localized handoff and shareable Markdown/JSON brief.
+12. For **Listen to answer** and the original briefing, configure speech output below.
 
 ## Enable Sarvam speech output
 
@@ -208,6 +216,7 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
 | Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
 | Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
+| Cowork | Diagnosis kind, evidence line, language, owner, severity and collaborator names via Sarvam 105B; Mayura translates the handoff | full log; API key |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
 | Token Factory eval | nothing in `--offline` mode | all fixtures |
@@ -225,7 +234,7 @@ python evals/run_eval.py --offline
 node --check public/app.js
 ```
 
-The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
+The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, Cowork workspaces, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
 
 With Docker, the same tests can run as `docker compose exec -T voice python -m unittest discover -s tests -v`.
 

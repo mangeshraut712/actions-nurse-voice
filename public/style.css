@@ -20,7 +20,8 @@ section{background:white;border-radius:24px;padding:30px;min-width:0;border:1px 
 .output{background:#113b33;color:#f5fff9;border:none}
 h2{margin:0;letter-spacing:-.6px;font-size:23px}
 .row{min-height:42px}
-button,select,textarea{font:inherit;border:1px solid #d6e0da;border-radius:10px;color:inherit;background:white;padding:9px 15px;font-weight:550;cursor:pointer;font-size:15px}
+button,select,textarea,input{font:inherit;border:1px solid #d6e0da;border-radius:10px;color:inherit;background:white;padding:9px 15px;font-weight:550;cursor:pointer;font-size:15px}
+input{cursor:text}
 button:hover,select:hover{filter:brightness(.92)}
 :focus-visible{outline:3px solid #59acdf;outline-offset:3px}
 label{display:block;font-size:14px;margin:20px 0 7px}select,textarea{width:100%}
@@ -40,10 +41,15 @@ textarea{padding:12px;display:block;margin-top:0}
 .hint{color:#536a61;font-size:14px;margin:10px 0}
 .output .hint{color:#b3cec2}
 #report{width:100%;margin:8px 0}
-#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism{margin-top:20px}
-#dictate textarea,#studio textarea,#prism textarea{height:180px}
-#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio{background:#183f34;color:white}
-#transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport{height:auto;min-height:84px}
+#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork{margin-top:20px}
+#dictate textarea,#studio textarea,#prism textarea,#cowork textarea{height:180px}
+#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio,#runCowork,#copyCoworkMarkdown,#copyCoworkJson,#downloadCowork{background:#183f34;color:white}
+#transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport,#coworkHandoff{height:auto;min-height:84px}
+#cowork input,#cowork select{width:100%}
+#coworkChecklist{list-style:none;padding:0;margin:8px 0 0}
+#coworkChecklist li{padding:12px 14px;border-radius:14px;background:#eef5ef;margin:8px 0}
+.cowork-meta{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.cowork-meta span{border-radius:999px;padding:4px 10px;background:#e7efe8;font-size:13px;font-weight:650}
 #agentHistory article{padding:14px;border-radius:14px;background:#eef5ef;margin:10px 0}
 .check{display:flex;align-items:center;gap:8px}
 .check input{width:auto}
