@@ -15,7 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, UI, public_copy
+from evals.run_eval import build_report
+from indic import local_transliterate, protect_tokens as indic_protect, restore_tokens as indic_restore
 from rules import diagnose
+from triage import (CHECKS, PERSONAS, content_brief, local_document_translation,
+                    prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
 CONFIG = Path(os.getenv("VOICE_CONFIG", "/run/voice"))
@@ -49,7 +53,18 @@ def api_key():
             return key
     except (OSError, ValueError):
         pass
+    env = os.getenv("SARVAM_API_KEY", "").strip()
+    if env and env.isascii() and env.isprintable():
+        return env
     raise VoiceError("setup")
+
+
+def keyed():
+    try:
+        api_key()
+        return True
+    except VoiceError:
+        return False
 
 
 def _printable(value):
@@ -94,6 +109,14 @@ def settings():
         return key, filled
     except (OSError, ValueError, KeyError, TypeError, VoiceError):
         pass
+    if os.getenv("VERCEL"):
+        try:
+            key = api_key()
+            voices = {lang: DEFAULT_SPEAKERS["bulbul:v4-flash"] for lang in LANG_KEYS}
+            return key, {"model": "bulbul:v4-flash", "default_speaker": DEFAULT_SPEAKERS["bulbul:v4-flash"],
+                         "voices": voices}
+        except VoiceError:
+            pass
     raise VoiceError("setup")
 
 
@@ -134,11 +157,13 @@ turns = {}
 turn_lock = threading.Lock()
 
 
-def request_json(path, body, content_type, method="POST", timeout=45, limit=256000):
+def request_json(path, body, content_type, method="POST", timeout=45, limit=256000, extra_headers=None):
     key = api_key()
     headers = {"api-subscription-key": key}
     if content_type:
         headers["Content-Type"] = content_type
+    if extra_headers:
+        headers.update(extra_headers)
     req = urllib.request.Request("https://api.sarvam.ai/" + path, body, headers, method=method)
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
@@ -419,19 +444,39 @@ def document_text_from_results(obj):
     return "\n".join(chunks)
 
 
+def sarvam_url(url):
+    if not isinstance(url, str) or not url.startswith("https://api.sarvam.ai/"):
+        raise VoiceError("document")
+    return url
+
+
+def request_bytes(url, data=None, headers=None, method="GET", timeout=45, limit=2_000_000):
+    req = urllib.request.Request(sarvam_url(url), data, headers or {}, method=method)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
+            return response.read(limit)
+    except urllib.error.HTTPError as exc:
+        raise VoiceError({401: "auth", 402: "balance", 403: "access",
+                          429: "limit"}.get(exc.code, "service")) from None
+    except Exception:
+        raise VoiceError("service") from None
+
+
 def parse_pdf(pdf_bytes, lang):
+    """Official Document AI parse job: POST /doc-ai/v1/job/parse, poll, fetch results."""
     if not pdf_bytes.startswith(b"%PDF"):
         raise ValueError
     language = LANGUAGE_CODES.get(lang, "en-IN")
     boundary = secrets.token_hex(24)
     fields = {"language": language, "output_format": "md", "content_type": "printed",
-              "digital_text": "true"}
+              "digital_text": "true", "model": "sarvam-vision-v1"}
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
              for k, v in fields.items()]
     parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
                  f'filename="build-report.pdf"\r\nContent-Type: application/pdf\r\n\r\n')
     body = "".join(parts).encode() + pdf_bytes + f"\r\n--{boundary}--\r\n".encode()
-    job = request_json("doc-ai/v1/job/parse", body, "multipart/form-data; boundary=" + boundary, timeout=90)
+    job = request_json("doc-ai/v1/job/parse", body, "multipart/form-data; boundary=" + boundary,
+                       timeout=90, extra_headers={"Idempotency-Key": secrets.token_hex(16)})
     job_id = job.get("job_id") if isinstance(job, dict) else None
     if not isinstance(job_id, str) or not job_id:
         raise VoiceError("document")
@@ -502,10 +547,312 @@ def diagnosis_payload(log):
             "prompts": PROMPTS, "ui": UI, "languages": LANGUAGES}
 
 
+def transliterate_text(text, source, target):
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError
+    source_code = lang_code(source)
+    target_code = lang_code(target)
+    source_lang = CODE_TO_LANG[source_code]
+    target_lang = CODE_TO_LANG[target_code]
+    if not keyed():
+        return local_transliterate(text, source_lang, target_lang)
+    try:
+        masked, held = indic_protect(text.strip())
+        payload = {"input": masked, "source_language_code": source_code,
+                   "target_language_code": target_code, "numerals_format": "international"}
+        obj = request_json("transliterate", json.dumps(payload).encode(), "application/json")
+        converted = obj.get("transliterated_text") if isinstance(obj, dict) else None
+        if not isinstance(converted, str) or not converted.strip():
+            raise VoiceError("transliterate")
+        return {"transliterated_text": indic_restore(converted, held),
+                "source_language_code": obj.get("source_language_code", source_code),
+                "target_language_code": target_code, "mode": "sarvam", "preserved": held}
+    except VoiceError:
+        fallback = local_transliterate(text, source_lang, target_lang)
+        fallback["notice"] = "Sarvam transliteration was unavailable, so a local conversion kept the identifiers."
+        return fallback
+
+
+def poll_document_translation(job_id, target_code):
+    deadline = time.monotonic() + 40
+    state = None
+    while time.monotonic() <= deadline:
+        info = request_json(f"translate/document/jobs/{job_id}/live-status", None, None, method="GET")
+        state = info.get("job_state")
+        languages = info.get("translations") or []
+        ready = any(item.get("target_language_code") == target_code and item.get("state") == "Completed"
+                    for item in languages if isinstance(item, dict))
+        if ready or state in {"Completed", "PartiallyCompleted", "Failed"}:
+            break
+        time.sleep(float(os.getenv("DOC_AI_POLL_SECONDS", "1")))
+    else:
+        raise VoiceError("document")
+    if state == "Failed":
+        raise VoiceError("document")
+    request_json(f"translate/document/jobs/{job_id}/export?lang={target_code}", b"{}", "application/json")
+    export_deadline = time.monotonic() + 40
+    download = None
+    while time.monotonic() <= export_deadline:
+        status = request_json(f"translate/document/jobs/{job_id}/export/status?lang={target_code}",
+                              None, None, method="GET")
+        if status.get("export_state") == "Completed":
+            download = status.get("download_url")
+            break
+        if status.get("export_state") == "Failed":
+            raise VoiceError("document")
+        time.sleep(float(os.getenv("DOC_AI_POLL_SECONDS", "1")))
+    if not download:
+        raise VoiceError("document")
+    raw = request_bytes(download, limit=1_000_000)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise VoiceError("document") from exc
+    if not text.strip():
+        raise VoiceError("document")
+    return text[:12000]
+
+
+def translate_document(filename, content, encoding, source, target):
+    if not isinstance(filename, str) or not filename.strip() or len(filename) > 200:
+        raise ValueError
+    source_code = lang_code(source)
+    target_code = lang_code(target)
+    source_lang = CODE_TO_LANG[source_code]
+    target_lang = CODE_TO_LANG[target_code]
+    name = filename.lower()
+    if not name.endswith((".txt", ".md", ".markdown", ".log")):
+        raise ValueError
+    if encoding == "base64":
+        raw = base64.b64decode(content, validate=True)
+        text = raw.decode("utf-8")
+    elif isinstance(content, str):
+        text = content
+        raw = content.encode("utf-8")
+    else:
+        raise ValueError
+    if not text.strip() or len(text) > 12000:
+        raise ValueError
+    if not keyed():
+        result = local_document_translation(text, source_lang, target_lang)
+        result.update({"filename": filename, "job_id": None,
+                       "notice": "No local Sarvam API key is configured, so the document stayed on this device."})
+        return result
+    try:
+        return live_translate_document(filename, text, raw, name, source_code, target_code,
+                                       source_lang, target_lang)
+    except VoiceError:
+        result = local_document_translation(text, source_lang, target_lang)
+        result.update({"filename": filename, "job_id": None,
+                       "notice": "Sarvam Document Translation was unavailable, so the document stayed on this device."})
+        return result
+
+
+def live_translate_document(filename, text, raw, name, source_code, target_code, source_lang, target_lang):
+    created = request_json("translate/document/jobs", json.dumps({
+        "source_language_code": source_code,
+        "target_language_codes": [target_code],
+        "original_filename": filename if name.endswith((".txt", ".md", ".markdown")) else "report.txt",
+        "use_native_numerals": False,
+        "style_guidelines": "Keep package names, file paths, error codes and identifiers in Latin script.",
+    }).encode(), "application/json")
+    job_id = created.get("job_id") if isinstance(created, dict) else None
+    upload_url = created.get("upload_url") if isinstance(created, dict) else None
+    if not isinstance(job_id, str) or not job_id:
+        raise VoiceError("document")
+    mime = "text/markdown" if name.endswith((".md", ".markdown")) else "text/plain"
+    request_bytes(upload_url, raw, {"Content-Type": mime, "x-ms-blob-type": "BlockBlob"}, method="PUT")
+    request_json(f"translate/document/jobs/{job_id}/start", b"{}", "application/json")
+    translated = poll_document_translation(job_id, target_code)
+    masked, held = indic_protect(text)
+    restored = indic_restore(translated, held) if held else translated
+    return {"translated_text": restored[:12000], "source": source_lang, "target": target_lang,
+            "mode": "document-translation", "preserved": held, "privacy": "document-translation",
+            "filename": filename, "job_id": job_id,
+            "notice": "The document was sent to Sarvam Document Translation because a local API key is configured."}
+
+
+agent_sessions = {}
+agent_lock = threading.Lock()
+cancelled_sessions = set()
+
+
+def parse_agent_json(text):
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        try:
+            data = json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(data, dict):
+        return None
+    answer = data.get("answer")
+    checks = data.get("next_checks")
+    if not isinstance(answer, str) or not answer.strip():
+        return None
+    if not isinstance(checks, list) or not all(isinstance(item, str) and item.strip() for item in checks):
+        checks = []
+    return {"answer": answer.strip()[:500], "next_checks": [item.strip()[:200] for item in checks[:4]]}
+
+
+def speak_if_ready(text, lang):
+    try:
+        key, config = settings()
+    except VoiceError:
+        return None
+    try:
+        return base64.b64encode(speak_text(text[:500], lang, key, config)).decode()
+    except VoiceError:
+        return None
+
+
+def voice_agent_turn(lang, kind, question, audio, session, cancel):
+    if lang not in LANGUAGES:
+        raise ValueError
+    if cancel:
+        if isinstance(session, str) and session:
+            with agent_lock:
+                cancelled_sessions.add(session)
+                agent_sessions.pop(session, None)
+        return {"cancelled": True, "session": session, "mode": "cancelled"}
+    transcript = None
+    if audio is not None:
+        if keyed():
+            transcript = transcribe(lang, audio)["text"]
+        else:
+            raise VoiceError("setup")
+    spoken_question = (question or transcript or "").strip()
+    if kind not in SCRIPTS:
+        raise ValueError
+    if not spoken_question or len(spoken_question) > 500:
+        raise ValueError
+    history = []
+    if session is not None:
+        if not isinstance(session, str):
+            raise ValueError
+        with agent_lock:
+            if session in cancelled_sessions:
+                raise VoiceError("cancelled")
+            stored = agent_sessions.get(session)
+        if not stored or stored[0] <= time.monotonic():
+            raise VoiceError("expired")
+        if stored[1] != lang or stored[2] != kind:
+            raise ValueError
+        history = stored[3]
+    if kind == "unknown":
+        reply = {"answer": SCRIPTS["unknown"][lang], "next_checks": CHECKS["unknown"][:2],
+                 "kind": kind, "lang": lang, "mode": "offline", "turns": len(history) + 1}
+    elif not keyed():
+        reply = voice_agent_reply(kind, lang, spoken_question, history)
+    else:
+        try:
+            prompt = (
+                f"Respond only in {LANGUAGES[lang]} using its native script. "
+                "You are a hands-free CI triage voice agent. Return JSON only with keys "
+                "answer and next_checks. answer is two short spoken sentences under 300 characters. "
+                "next_checks is an array of up to three safe inspection steps. "
+                "Keep identifiers such as httpx, TS2305, ENOSPC and package.json in Latin script. "
+                "Never request raw logs or secrets. Evidence clue: " + SCRIPTS[kind]["en"]
+            )
+            messages = [{"role": "system", "content": prompt}]
+            for item in history[-4:]:
+                messages.append({"role": "user", "content": item["question"]})
+                messages.append({"role": "assistant", "content": item["answer"]})
+            messages.append({"role": "user", "content": spoken_question})
+            body = json.dumps(dict(model="sarvam-105b-conversations", messages=messages,
+                                   max_tokens=280, temperature=0.2)).encode()
+            obj = request_json("v2/chat/completions", body, "application/json")
+            try:
+                raw_answer = obj["choices"][0]["message"]["content"].strip()
+            except (TypeError, KeyError, AttributeError, IndexError):
+                raise VoiceError("answer") from None
+            parsed = parse_agent_json(raw_answer) or {"answer": raw_answer[:500], "next_checks": CHECKS[kind][:2]}
+            reply = {**parsed, "kind": kind, "lang": lang, "mode": "live", "turns": len(history) + 1}
+        except VoiceError:
+            reply = voice_agent_reply(kind, lang, spoken_question, history)
+    token = session if isinstance(session, str) and session in agent_sessions else secrets.token_urlsafe(24)
+    history = [*history, {"question": spoken_question, "answer": reply["answer"]}][-8:]
+    with agent_lock:
+        now = time.monotonic()
+        cancelled_sessions.discard(token)
+        while agent_sessions and (len(agent_sessions) >= 32 or next(iter(agent_sessions.values()))[0] <= now):
+            agent_sessions.pop(next(iter(agent_sessions)))
+        agent_sessions[token] = (now + 600, lang, kind, history)
+    audio_b64 = speak_if_ready(reply["answer"], lang) if keyed() else None
+    return {"session": token, "transcript": transcript, "question": spoken_question,
+            "answer": reply["answer"], "next_checks": reply["next_checks"],
+            "audio": audio_b64, "mode": reply["mode"], "turns": reply["turns"],
+            "cancelled": False, "autoplay": bool(audio_b64)}
+
+
+def studio_brief(kind, lang, evidence, line, persona, speak):
+    brief = content_brief(kind, lang, evidence, line, persona or "calm")
+    brief["mode"] = "local"
+    brief["audio"] = None
+    if speak:
+        if not keyed():
+            brief["notice"] = "Spoken export needs a local Sarvam API key. The Markdown brief is ready."
+        else:
+            brief["audio"] = speak_if_ready(brief["spoken_summary"], lang)
+            brief["mode"] = "live" if brief["audio"] else "local"
+    return brief
+
+
+def prism_diagnose(log, report, lang):
+    plan = prism_plan(log, report, lang)
+    plan["mode"] = "local"
+    if keyed() and plan["kind"] != "unknown":
+        prompt = (
+            f"Respond only in {LANGUAGES[lang]} using its native script. "
+            "Return JSON with keys briefing and next_checks. Keep Latin identifiers unchanged. "
+            "Use this deterministic category only: " + plan["root_cause_category"]
+        )
+        try:
+            body = json.dumps(dict(model="sarvam-105b-conversations",
+                                   messages=[{"role": "system", "content": prompt},
+                                             {"role": "user", "content": plan["briefing"]}],
+                                   max_tokens=240, temperature=0.2)).encode()
+            obj = request_json("v2/chat/completions", body, "application/json")
+            parsed = parse_agent_json(obj["choices"][0]["message"]["content"])
+            if parsed:
+                plan["briefing"] = parsed["answer"]
+                if parsed["next_checks"]:
+                    plan["next_checks"] = parsed["next_checks"]
+                plan["mode"] = "live"
+        except (VoiceError, TypeError, KeyError, IndexError):
+            plan["mode"] = "local"
+    return plan
+
+
 def canonical_route(route):
-    if route.startswith("/api/"):
-        return "/" + route[5:]
-    return route
+    path = route.split("?", 1)[0]
+    if path.startswith("/api/"):
+        path = "/" + path[5:]
+    aliases = {"/explain": "/ask", "/doc-parse": "/analyze-document"}
+    return aliases.get(path, path)
+
+
+def status_payload():
+    try:
+        settings()
+        ready = True
+    except VoiceError:
+        ready = False
+    live_key = keyed()
+    return {"configured": ready, "live": True, "keyed": live_key,
+            "languages": list(LANG_KEYS), "mode": "live" if live_key else "offline",
+            "vercel": bool(os.getenv("VERCEL"))}
+
+
+def eval_summary():
+    report = build_report(live=False)
+    return {"mode": report["mode"], "passed": report["passed"], "score": report["score"],
+            "total": report["total"], "markdown": report["markdown"],
+            "languages": report["languages"]}
 
 
 def dispatch(route, data):
@@ -536,6 +883,19 @@ def dispatch(route, data):
     if route == "/analyze-document" and set(data) <= {"filename", "content", "encoding", "lang", "log"} and {"filename", "content"} <= set(data):
         return analyze_document(data["filename"], data["content"], data.get("encoding", "text"),
                                 data.get("lang", "en"), data.get("log"))
+    if route == "/transliterate" and set(data) == {"text", "source", "target"}:
+        return transliterate_text(data["text"], data["source"], data["target"])
+    if route == "/translate-document" and set(data) <= {"filename", "content", "encoding", "source", "target"} and {"filename", "content", "source", "target"} <= set(data):
+        return translate_document(data["filename"], data["content"], data.get("encoding", "text"),
+                                  data["source"], data["target"])
+    if route == "/voice-agent/turn" and set(data) <= {"lang", "kind", "question", "audio", "session", "cancel"} and "lang" in data:
+        return voice_agent_turn(data["lang"], data.get("kind", "unknown"), data.get("question"),
+                                data.get("audio"), data.get("session"), bool(data.get("cancel")))
+    if route == "/content-studio/brief" and set(data) <= {"kind", "lang", "evidence", "line", "persona", "speak"} and {"kind", "lang"} <= set(data):
+        return studio_brief(data["kind"], data["lang"], data.get("evidence"), data.get("line"),
+                            data.get("persona", "calm"), bool(data.get("speak")))
+    if route == "/prism/diagnose" and set(data) <= {"log", "report", "lang"} and {"log", "lang"} <= set(data):
+        return prism_diagnose(data["log"], data.get("report"), data["lang"])
     raise ValueError
 
 
@@ -564,18 +924,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send_data({}, 403)
         if self.path in ("/status", "/api/status", "/status.json"):
-            try:
-                settings()
-                ready = True
-            except VoiceError:
-                ready = False
-            try:
-                api_key()
-                keyed = True
-            except VoiceError:
-                keyed = False
-            return self.send_data({"configured": ready, "live": True, "keyed": keyed,
-                                   "languages": list(LANG_KEYS), "mode": "live"})
+            return self.send_data(status_payload())
+        if self.path in ("/eval-summary", "/api/eval-summary"):
+            return self.send_data(eval_summary())
         if self.path in ("/copybook", "/api/copybook"):
             return self.send_data(public_copy())
         files = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -598,7 +949,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             route = canonical_route(self.path)
-            limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document") else 65536
+            limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document",
+                                         "/translate-document", "/voice-agent/turn") else 65536
             if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError
             result = dispatch(self.path, json.loads(self.rfile.read(size)))

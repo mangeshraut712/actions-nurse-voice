@@ -578,7 +578,7 @@ function extractJsonLog(text) {
   throw Error('invalid');
 }
 async function loadReplay() {
-  for (const path of ['replay.html', '../replay.html']) {
+  for (const path of ['/replay.html', 'replay.html', '../replay.html']) {
     try {
       const response = await fetch(path);
       if (!response.ok) continue;
@@ -595,16 +595,31 @@ async function loadReplay() {
     }
   }
 }
+async function loadJson(paths) {
+  for (const path of paths) {
+    try {
+      const response = await fetch(path);
+      if (response.ok) return await response.json();
+    } catch {}
+  }
+  throw Error('missing');
+}
 async function boot() {
-  copy = await (await fetch('copybook.json')).json();
+  copy = await loadJson(['/copybook.json', 'copybook.json']);
   mountLanguages();
   applyUi();
   try {
-    const status = await (await fetch('status.json')).json();
-    live = !!status.live;
+    let status = null;
+    try {
+      const response = await fetch('/api/status');
+      if (response.ok) status = await response.json();
+    } catch {}
+    if (!status) status = await loadJson(['/status.json', 'status.json']);
+    const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    live = !!status.live && (!!status.keyed || localDocker);
     if (live) {
       $('status').textContent = status.configured ? 'Voice configured' : (status.keyed ? 'Chat configured' : 'Voice setup needed');
-      $('status').classList.toggle('active', !!status.configured);
+      $('status').classList.toggle('active', !!(status.configured || status.keyed));
     }
   } catch {
     live = false;
@@ -615,6 +630,218 @@ async function boot() {
     await loadReplay();
   }
   sample();
+  mountWave2();
 }
-window.addEventListener('pagehide',clearChat);
+const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b(?:package\.json|package-lock\.json)\b|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
+const CHECKS = {
+  python: ['Confirm the failing step runs in the same environment that installed dependencies.','Search the repository for the missing module name in Latin script.','Compare the test interpreter with the package installation command.'],
+  typescript: ['Open the failing revision and compare the imported name with the module exports.','Search for TS2305 and the missing export name exactly.','Rebuild after aligning the import with an actual exported symbol.'],
+  npm: ['Compare package.json with the lockfile used by this job.','Run a clean install only after the lockfile matches the manifest.','Confirm CI uses npm ci rather than a lockfile-updating install.'],
+  disk: ['Check disk usage immediately before the failing step.','Inspect temporary files and build artifacts for ENOSPC.','Free runner space, then rerun the same failing command.'],
+  unknown: ['Collect the failing step and the first error with one line on either side.','Remove secrets and private details before sharing the excerpt.','Do not treat an exit code alone as a root cause.']
+};
+const COMMANDS = {
+  python: ['python -c "import sys; print(sys.executable)"','python -m pip show httpx','python -m pytest -q'],
+  typescript: ['npx tsc --noEmit --pretty false','git grep -n TS2305','npm run build'],
+  npm: ['npm ci --dry-run','git diff -- package.json package-lock.json','npm ci'],
+  disk: ['df -h','du -sh . /tmp','df -h .'],
+  unknown: ['git status --short','git log -1 --oneline']
+};
+const CATEGORIES = {python:'missing-python-module',typescript:'missing-typescript-export',npm:'npm-lockfile-mismatch',disk:'runner-disk-full',unknown:'insufficient-evidence'};
+let agentSession = null, agentAbort = null, studioAudio = null, studioFile = 'ci-postmortem.md';
+function fillLangSelect(id, selected) {
+  $(id).replaceChildren(...LANGS.map(code => {
+    const option = document.createElement('option');
+    option.value = code;
+    option.textContent = copy?.nativeNames[code] || code;
+    option.selected = code === selected;
+    return option;
+  }));
+}
+function localProtect(text) {
+  const held = [];
+  const masked = text.replace(TECH, token => { held.push(token); return ' TKN'+(held.length-1)+'TKN '; });
+  return {masked, held};
+}
+function localRestore(text, held) {
+  held.forEach((token, index) => {
+    const marker = 'TKN'+index+'TKN';
+    text = text.includes(marker) ? text.replace(marker, token) : (text.includes(token) ? text : text+' '+token);
+  });
+  return text.replace(/\s+/g,' ').trim();
+}
+function localIndicToLatin(text) {
+  return text.normalize('NFKD').replace(/[^\x00-\x7F]/g, ch => {
+    const code = ch.charCodeAt(0);
+    return code > 127 ? '' : ch;
+  }).replace(/\s+/g,' ').trim();
+}
+function localTransliterate(text, source, target) {
+  const {masked, held} = localProtect(text);
+  let converted = masked;
+  if (target === 'en' && source !== 'en') converted = localIndicToLatin(masked) || masked;
+  return {transliterated_text: localRestore(converted, held), mode: 'local', preserved: held};
+}
+function localPrism(log, report) {
+  const found = diagnoseLocal(log);
+  let kind = found.kind, line = found.line;
+  if (kind === 'unknown' && report) {
+    const extra = diagnoseLocal(report);
+    if (extra.kind !== 'unknown') { kind = extra.kind; line = extra.line; }
+  }
+  const lines = (kind === found.kind ? log : report).split(LINE_SPLIT);
+  const evidence = line ? (lines[line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
+  return {
+    product: 'Sarvam Prism', root_cause_category: CATEGORIES[kind], kind, confidence: kind==='unknown'?0.35:0.86,
+    evidence_line: evidence, line, language: lang, briefing: copy.scripts[kind][lang],
+    verification_commands: COMMANDS[kind], next_checks: CHECKS[kind],
+    rollback_safety_checks: ['Keep the original failing log until the next check is verified.'],
+    mode: 'local'
+  };
+}
+function localStudio() {
+  const kind = result?.kind || 'unknown';
+  const lines = currentLog.split(LINE_SPLIT);
+  const evidence = result?.line ? (lines[result.line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
+  const spoken = copy.scripts[kind][lang];
+  const markdown = ['# CI incident brief: '+kind,'','- Language: '+(copy.languages[lang]||lang),
+    '- Voice persona: '+$('studioPersona').value,'- Matched evidence: '+(result?.line?('Line '+result.line+': '+evidence):'No recognized signature.'),
+    '','## Spoken summary', spoken,'','## Next checks',...CHECKS[kind].map((item,i)=>(i+1)+'. '+item),
+    '','Keep package names, file paths and error codes in Latin script.'].join('\n');
+  return {spoken_summary: spoken, markdown, filename: 'ci-postmortem-'+kind+'-'+lang+'.md', mode:'local', audio:null};
+}
+function downloadText(name, text, type) {
+  const blob = new Blob([text], {type});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = name; link.click();
+  URL.revokeObjectURL(url);
+}
+function mountWave2() {
+  fillLangSelect('transliterateSource', lang === 'en' ? 'hi' : lang);
+  fillLangSelect('transliterateTarget', 'en');
+  fillLangSelect('docSource', 'en');
+  fillLangSelect('docTarget', lang === 'en' ? 'hi' : lang);
+}
+$('runTransliterate').onclick = async () => {
+  const text = $('transliterateInput').value.trim();
+  if (!text) return $('transliterateNotice').textContent = 'Enter text to transliterate.';
+  try {
+    const data = live
+      ? await (await post('/api/transliterate',{text, source:$('transliterateSource').value, target:$('transliterateTarget').value})).json()
+      : localTransliterate(text, $('transliterateSource').value, $('transliterateTarget').value);
+    $('transliterateOutput').value = data.transliterated_text;
+    $('transliterateNotice').textContent = (data.mode==='sarvam'?'Sarvam transliteration':'Local transliteration')+' · identifiers preserved.';
+  } catch {
+    $('transliterateNotice').textContent = 'Could not transliterate that text.';
+  }
+};
+$('runDocTranslate').onclick = async () => {
+  const text = $('docInput').value.trim();
+  if (!text) return $('docNotice').textContent = 'Paste a document first.';
+  try {
+    const data = live
+      ? await (await post('/api/translate-document',{filename:'incident.txt', content:text, encoding:'text', source:$('docSource').value, target:$('docTarget').value})).json()
+      : {translated_text: localTransliterate(text, $('docSource').value, $('docTarget').value).transliterated_text, mode:'local', notice:'Static demo · document stayed on this device.'};
+    $('docOutput').value = data.translated_text;
+    $('docNotice').textContent = data.notice || (data.mode+' document translation');
+  } catch {
+    $('docNotice').textContent = 'Could not translate that document.';
+  }
+};
+function renderAgent(data) {
+  const card = document.createElement('article');
+  card.lang = lang;
+  card.textContent = (data.question || '') + ' → ' + data.answer + (data.next_checks?.length ? ' · Next: ' + data.next_checks.join(' ') : '');
+  $('agentHistory').append(card);
+}
+async function playAgentAudio(b64) {
+  if (!b64) return;
+  const binary = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const blob = new Blob([binary], {type:'audio/wav'});
+  if ($('agentAudio').src) URL.revokeObjectURL($('agentAudio').src);
+  $('agentAudio').src = URL.createObjectURL(blob);
+  try { await $('agentAudio').play(); } catch { $('agentNotice').textContent = 'Press play to hear the spoken readback.'; }
+}
+$('agentTurn').onclick = async () => {
+  if (!result) return $('agentNotice').textContent = 'Analyze a log first.';
+  agentAbort?.abort();
+  agentAbort = new AbortController();
+  const question = $('agentQuestion').value.trim();
+  $('agentNotice').textContent = live ? 'Running voice-agent turn…' : 'Simulating hands-free triage…';
+  try {
+    let data;
+    if (live) {
+      const res = await fetch('/api/voice-agent/turn',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({lang, kind: result.kind==='unknown'?'unknown':result.kind, question, session: agentSession}), signal: agentAbort.signal});
+      if (!res.ok) throw Error((await res.json()).error);
+      data = await res.json();
+    } else {
+      data = {session:'static', question, answer: copy.scripts[result.kind][lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
+    }
+    if (data.cancelled) return;
+    agentSession = data.session;
+    renderAgent(data);
+    $('agentListen').disabled = !data.audio && !recordedClip();
+    if (data.audio) await playAgentAudio(data.audio);
+    else if (!live && recordedClip() && result.kind==='python') {
+      $('agentAudio').src = 'data:audio/mpeg;base64,' + recordedClip().answer;
+      try { await $('agentAudio').play(); } catch {}
+    }
+    $('agentNotice').textContent = data.mode==='live' ? 'Spoken readback ready. Cancel stops playback.' : 'Offline voice-agent simulation. Verify the next checks locally.';
+  } catch (e) {
+    if (e.name !== 'AbortError') $('agentNotice').textContent = 'Voice-agent turn failed. Retry or type the question.';
+  }
+};
+$('agentCancel').onclick = async () => {
+  agentAbort?.abort();
+  $('agentAudio').pause();
+  if (live && agentSession) {
+    try { await post('/api/voice-agent/turn',{lang, cancel:true, session:agentSession}); } catch {}
+  }
+  agentSession = null;
+  $('agentNotice').textContent = 'Voice-agent turn cancelled.';
+};
+$('agentListen').onclick = () => $('agentTurn').click();
+$('runStudio').onclick = async () => {
+  if (!result) return $('studioNotice').textContent = 'Analyze a log first.';
+  const lines = currentLog.split(LINE_SPLIT);
+  const evidence = result.line ? (lines[result.line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
+  try {
+    const data = live
+      ? await (await post('/api/content-studio/brief',{kind:result.kind, lang, evidence, line:result.line, persona:$('studioPersona').value, speak:$('studioSpeak').checked})).json()
+      : localStudio();
+    $('studioMarkdown').value = data.markdown;
+    studioFile = data.filename;
+    studioAudio = data.audio;
+    $('downloadStudio').disabled = false;
+    $('downloadStudioAudio').disabled = !studioAudio;
+    $('studioNotice').textContent = data.notice || 'Incident brief ready.';
+  } catch {
+    $('studioNotice').textContent = 'Could not generate the incident brief.';
+  }
+};
+$('downloadStudio').onclick = () => downloadText(studioFile, $('studioMarkdown').value, 'text/markdown');
+$('downloadStudioAudio').onclick = () => {
+  if (!studioAudio) return;
+  const binary = Uint8Array.from(atob(studioAudio), c => c.charCodeAt(0));
+  const blob = new Blob([binary], {type:'audio/wav'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = studioFile.replace(/\.md$/, '.wav'); link.click();
+  URL.revokeObjectURL(url);
+};
+$('runPrism').onclick = async () => {
+  if (!currentLog.trim()) return $('prismNotice').textContent = 'Analyze a log first.';
+  try {
+    const data = live
+      ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang})).json()
+      : localPrism(currentLog, $('prismReport').value);
+    $('prismPlan').value = JSON.stringify(data, null, 2);
+    $('prismNotice').textContent = 'Prism plan · '+data.root_cause_category+' · confidence '+data.confidence;
+  } catch {
+    $('prismNotice').textContent = 'Could not build the remediation plan.';
+  }
+};
+window.addEventListener('pagehide', () => { clearChat(); agentAbort?.abort(); });
 boot();

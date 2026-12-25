@@ -221,7 +221,7 @@ class StaticFallbackTests(unittest.TestCase):
         self.assertFalse(status["live"])
         self.assertIn("diagnoseLocal", app)
         self.assertIn("status.json", app)
-        self.assertNotIn("/api/status", app)
+        self.assertIn("/api/status", app)
         self.assertIn("Static demo", app)
         self.assertIn("copybook.json", app)
         self.assertIn("LINE_SPLIT", app)
@@ -242,5 +242,8 @@ class StaticFallbackTests(unittest.TestCase):
     def test_root_entry_and_vercel_config_exist(self):
         self.assertTrue(Path("index.html").is_file())
         vercel = json.loads(Path("vercel.json").read_text())
-        self.assertEqual(vercel["redirects"][0]["destination"], "/public/index.html")
+        destinations = {item["source"]: item["destination"] for item in vercel["rewrites"]}
+        self.assertEqual(destinations["/api/(.*)"], "/api/index")
+        self.assertEqual(destinations["/"], "/public/index.html")
+        self.assertNotIn("redirects", vercel)
         self.assertTrue(Path(".github/workflows/ci.yml").is_file())

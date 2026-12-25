@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -89,7 +90,8 @@ class ConversationTests(unittest.TestCase):
         self.request.assert_not_called()
 
     def test_chat_key_independent_of_private_voice_config(self):
-        with patch("server.Path.read_text", side_effect=[FileNotFoundError(),
+        with patch.dict(os.environ, {"SARVAM_API_KEY": "", "VERCEL": ""}, clear=False), \
+                patch("server.Path.read_text", side_effect=[FileNotFoundError(),
                                                         "test-only", "test-only", FileNotFoundError()]):
             with self.assertRaisesRegex(server.VoiceError, "setup"):
                 server.api_key()
