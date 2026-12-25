@@ -43,6 +43,22 @@ assert(app.includes('function pagerDemoSuperseded'), 'superseded demo runs must 
 assert(app.includes('function pagerAnalysisCurrent'), 'pager fallback must check the analysis generation before rendering');
 assert(!app.includes('version !== pagerVersion'), 'language switches must not look like a newer log analysis');
 assert(app.includes('Demo stopped because another log analysis started.'), 'a stopped demo must clear the in-progress status');
+assert(app.includes('const pagerEpoch = await analyze(PAGER_LOG)'), 'pager epoch must be the generation started by the pager analysis');
+assert(!app.includes('await analyze(PAGER_LOG);\n    const pagerEpoch = analysisEpoch'), 'pager epoch must not be snapshotted after analyze returns');
+{
+  const editStart = app.indexOf("$('edit').onclick");
+  const editEnd = app.indexOf("$('run').onclick");
+  assert(editStart >= 0 && editEnd > editStart, 'could not extract paste-log handler');
+  assert(app.slice(editStart, editEnd).includes('analysisEpoch++'), 'opening paste log must supersede the pager demo');
+}
+{
+  const analyzeStart = app.indexOf('async function analyze(log)');
+  const analyzeEnd = app.indexOf('function sample()');
+  assert(analyzeStart >= 0 && analyzeEnd > analyzeStart, 'could not extract analyze');
+  const analyzeSource = app.slice(analyzeStart, analyzeEnd);
+  assert(analyzeSource.includes('const epoch = ++analysisEpoch'), 'analyze must capture its generation before awaiting');
+  assert(analyzeSource.includes('return epoch'), 'analyze must return the generation it started');
+}
 
 {
   const seedStart = app.indexOf('function seedPagerAnalysis');
@@ -96,6 +112,12 @@ assert(app.includes('Demo stopped because another log analysis started.'), 'a st
   context.analysisEpoch = 4;
   assert(context.seedPagerAnalysis(1, 3) === false, 'an in-flight upload generation must block the pager fallback');
   assert(renders === 0, 'pager fallback must not abort an in-flight upload');
+  renders = 0;
+  context.analysisEpoch = 4;
+  context.result = null;
+  context.currentLog = 'pager';
+  assert(context.seedPagerAnalysis(1, 3) === false, 'opening paste log must block the pager fallback');
+  assert(renders === 0, 'paste mode must not be overwritten by the pager fallback');
 }
 assert(app.includes("$('log').hidden = false"), 'pager demo must keep the rendered log visible');
 assert(app.includes('const playing = player.play()'), 'manual demo play must start inside the click gesture');

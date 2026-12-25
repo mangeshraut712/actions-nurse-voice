@@ -118,7 +118,7 @@ function renderLog(log, data) {
   reset();
 }
 async function analyze(log) {
-  analysisEpoch++;
+  const epoch = ++analysisEpoch;
   result = null;
   reset();
   const id = version;
@@ -130,12 +130,13 @@ async function analyze(log) {
       const found = diagnoseLocal(log);
       data = {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]};
     }
-    if (id !== version) return;
+    if (id !== version) return epoch;
     renderLog(log, data);
     pulseProduct('prism');
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
   }
+  return epoch;
 }
 function sample() {
   $('sample').hidden = false;
@@ -162,6 +163,7 @@ if ($('sampleChips')) {
 }
 $('edit').onclick = ()=>{
   if ($('sample').hidden) return sample();
+  analysisEpoch++;
   result = null;
   reset();
   $('sample').hidden = $('log').hidden = document.querySelector('label[for=sample]').hidden = true;
@@ -1374,9 +1376,12 @@ async function runPagerDemo() {
     pulseProduct('saaras');
     pulseProduct('dictate');
     notice('Listen · Saaras and Dictate standing by for the pager clip.');
-    await analyze(PAGER_LOG);
-    const pagerEpoch = analysisEpoch;
+    const pagerEpoch = await analyze(PAGER_LOG);
     if (!pagerDemoCurrent(run) || signal.aborted) return;
+    if (analysisEpoch !== pagerEpoch) {
+      stopPagerDemo(run, notice);
+      return;
+    }
     if (result && currentLog === PAGER_LOG) {
       // Pager analysis finished and still owns the log view.
     } else if (!result && pagerAnalysisCurrent(run, pagerEpoch)) {
