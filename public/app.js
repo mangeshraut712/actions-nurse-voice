@@ -16,7 +16,7 @@ const SIGNATURES = {
 const LANGS = ['en','hi','mr','bn','ta','te','gu','kn','ml','pa'];
 const LINE_SPLIT = /\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const audio = $('audio'), play = $('play'), seek = $('seek');
-let lang = 'en', scriptLang = 'en', result, version = 0, controller, rate = 1, live = false, copy = null, replay = null, currentLog = '';
+let lang = 'en', scriptLang = 'en', result, version = 0, controller, rate = 1, live = false, copy = null, replay = null, currentLog = '', indicTables = null;
 let dictateRecorder, dictateTimeout, dictateClip, dictateAborted = false, dictateSession = 0;
 const message = text => $('message').textContent = text;
 const bars = Array.from({length:72}, (_, i) => {
@@ -606,6 +606,7 @@ async function loadJson(paths) {
 }
 async function boot() {
   copy = await loadJson(['/copybook.json', 'copybook.json']);
+  try { indicTables = await loadJson(['/indic.json', 'indic.json']); } catch { indicTables = null; }
   mountLanguages();
   applyUi();
   try {
@@ -670,16 +671,88 @@ function localRestore(text, held) {
   });
   return text.replace(/\s+/g,' ').trim();
 }
-function localIndicToLatin(text) {
-  return text.normalize('NFKD').replace(/[^\x00-\x7F]/g, ch => {
-    const code = ch.charCodeAt(0);
-    return code > 127 ? '' : ch;
-  }).replace(/\s+/g,' ').trim();
+function scriptFor(lang, text) {
+  if (indicTables?.[lang]) return indicTables[lang];
+  if (!indicTables) return null;
+  for (const table of Object.values(indicTables)) {
+    const vowel = Object.keys(table.vowels)[0];
+    const consonant = Object.keys(table.consonants)[0];
+    if (text.includes(vowel) || text.includes(consonant)) return table;
+  }
+  return indicTables.hi || null;
+}
+function localIndicToLatin(text, lang) {
+  const table = scriptFor(lang, text);
+  if (!table) return text;
+  const {vowels, consonants, matras, marks, virama} = table;
+  let out = '', i = 0;
+  while (i < text.length) {
+    const pair = text.slice(i, i+2);
+    const ch = text[i];
+    let base = null;
+    if (consonants[pair]) { base = consonants[pair]; i += 2; }
+    else if (consonants[ch]) { base = consonants[ch]; i += 1; }
+    else if (vowels[ch]) { out += vowels[ch]; i += 1; continue; }
+    else if (marks[ch] !== undefined) { out += marks[ch]; i += 1; continue; }
+    else { out += ch === '।' || ch === '॥' ? '.' : ch; i += 1; continue; }
+    if (text[i] === virama) { out += base; i += 1; continue; }
+    if (matras[text[i]]) { out += base + matras[text[i]]; i += 1; continue; }
+    out += base + 'a';
+  }
+  return out;
+}
+function localLatinToIndic(text, lang) {
+  const table = indicTables?.[lang];
+  if (!table || lang === 'en') return text;
+  const reverse = (map) => {
+    const out = {};
+    for (const [glyph, latin] of Object.entries(map)) if (!(latin in out)) out[latin] = glyph;
+    return out;
+  };
+  const consonants = reverse(table.consonants);
+  const vowels = reverse(table.vowels);
+  const matras = reverse(table.matras);
+  const latinVowels = ['aa','ai','au','ii','uu','ee','oo','ri','ru','a','i','u','e','o'];
+  const latinCons = Object.keys(consonants).sort((a,b)=>b.length-a.length);
+  return text.replace(/[A-Za-z]+|[^A-Za-z]+/g, token => {
+    if (!/^[A-Za-z]+$/.test(token)) return token;
+    const word = token.toLowerCase();
+    let built = '', i = 0;
+    while (i < word.length) {
+      let matched = false;
+      for (const cons of latinCons) {
+        if (!word.startsWith(cons, i)) continue;
+        i += cons.length;
+        let vowel = '';
+        for (const candidate of latinVowels) {
+          if (word.startsWith(candidate, i)) { vowel = candidate; i += candidate.length; break; }
+        }
+        const glyph = consonants[cons];
+        built += !vowel ? glyph + table.virama : vowel === 'a' ? glyph : glyph + (matras[vowel] || '');
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+      for (const candidate of latinVowels) {
+        if (!word.startsWith(candidate, i)) continue;
+        built += vowels[candidate] || candidate;
+        i += candidate.length;
+        matched = true;
+        break;
+      }
+      if (!matched) { built += word[i]; i += 1; }
+    }
+    return token[0] === token[0].toUpperCase() ? built.charAt(0).toUpperCase() + built.slice(1) : built;
+  });
 }
 function localTransliterate(text, source, target) {
   const {masked, held} = localProtect(text);
   let converted = masked;
-  if (target === 'en' && source !== 'en') converted = localIndicToLatin(masked) || masked;
+  if (source !== target) {
+    if (target === 'en') converted = localIndicToLatin(masked, source === 'en' ? 'hi' : source);
+    else if (source === 'en') converted = localLatinToIndic(masked, target);
+    else converted = localLatinToIndic(localIndicToLatin(masked, source), target);
+  }
   return {transliterated_text: localRestore(converted, held), mode: 'local', preserved: held};
 }
 function localPrism(log, report) {
@@ -742,7 +815,9 @@ $('runDocTranslate').onclick = async () => {
   try {
     const data = live
       ? await (await post('/api/translate-document',{filename:'incident.txt', content:text, encoding:'text', source:$('docSource').value, target:$('docTarget').value})).json()
-      : {translated_text: localTransliterate(text, $('docSource').value, $('docTarget').value).transliterated_text, mode:'local', notice:'Static demo · document stayed on this device.'};
+      : {translated_text: ($('docTarget').value === 'en' && $('docSource').value !== 'en')
+          ? localTransliterate(text, $('docSource').value, 'en').transliterated_text
+          : text, mode:'local', notice:'Static demo · document stayed on this device.'};
     $('docOutput').value = data.translated_text;
     $('docNotice').textContent = data.notice || (data.mode+' document translation');
   } catch {
@@ -800,6 +875,7 @@ $('agentCancel').onclick = async () => {
     try { await post('/api/voice-agent/turn',{lang, cancel:true, session:agentSession}); } catch {}
   }
   agentSession = null;
+  $('agentHistory').replaceChildren();
   $('agentNotice').textContent = 'Voice-agent turn cancelled.';
 };
 $('agentListen').onclick = () => $('agentTurn').click();

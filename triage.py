@@ -277,18 +277,16 @@ def local_document_translation(text, source, target):
         raise ValueError
     if not isinstance(text, str) or not text.strip() or len(text) > 12000:
         raise ValueError
-    masked, held = protect_tokens(text.strip())
+    original = text.strip()
+    masked, held = protect_tokens(original)
     if source == target:
-        translated = masked
+        translated = original
     elif target == "en" and source != "en":
-        translated = indic_to_latin(masked, source)
+        translated = restore_tokens(indic_to_latin(masked, source), held)
     else:
-        translated = SCRIPTS["unknown"][target] if len(masked) < 40 else masked
-        if source == "en" and target != "en":
-            translated = masked
-    restored = restore_tokens(translated, held)
+        translated = original
     return {
-        "translated_text": restored[:12000],
+        "translated_text": translated[:12000],
         "source": source,
         "target": target,
         "mode": "local",

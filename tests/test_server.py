@@ -62,7 +62,7 @@ class VoiceTests(unittest.TestCase):
         self.addCleanup(http.server_close)
         self.addCleanup(http.shutdown)
         for route,status in [("/",200),("/app.js",200),("/style.css",200),("/copybook.json",200),
-                             ("/status.json",200),("/api/status",200),("/replay.html",200),
+                             ("/indic.json",200),("/status.json",200),("/api/status",200),("/replay.html",200),
                              ("/key",404),("/settings.json",404),("/diagnose",403)]:
             c = HTTPConnection(*http.server_address)
             c.request("POST" if route=="/diagnose" else "GET",route,headers={"Host":f"localhost:{server.PORT}"})

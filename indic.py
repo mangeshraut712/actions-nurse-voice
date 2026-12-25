@@ -253,7 +253,7 @@ def indic_to_latin(text, lang="hi"):
             i += 1
             continue
         else:
-            out.append(ch)
+            out.append({"।": ".", "॥": "."}.get(ch, ch))
             i += 1
             continue
         if i < len(text) and text[i] == virama:

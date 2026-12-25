@@ -934,6 +934,7 @@ class Handler(BaseHTTPRequestHandler):
                  "/app.js": ("app.js", "text/javascript"),
                  "/style.css": ("style.css", "text/css"),
                  "/copybook.json": ("copybook.json", "application/json"),
+                 "/indic.json": ("indic.json", "application/json"),
                  "/status.json": ("status.json", "application/json")}
         if self.path == "/replay.html":
             return self.send_data((ROOT / "replay.html").read_bytes(), mime="text/html; charset=utf-8",

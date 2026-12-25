@@ -78,7 +78,7 @@ class DocumentTranslationTests(unittest.TestCase):
         request.assert_not_called()
         self.assertEqual(data["mode"], "local")
         self.assertEqual(data["privacy"], "local")
-        self.assertIn("httpx", data["translated_text"])
+        self.assertEqual(data["translated_text"], "ModuleNotFoundError: No module named 'httpx'")
 
     def test_live_document_translation_job_flow(self):
         responses = [
@@ -261,6 +261,12 @@ class Wave2UiTests(unittest.TestCase):
         self.assertIn("/api/content-studio/brief", app)
         self.assertIn("/api/prism/diagnose", app)
         self.assertIn("/api/transliterate", app)
+        self.assertIn("localIndicToLatin", app)
+        self.assertIn("indic.json", app)
+        self.assertNotIn("[^\\x00-\\x7F]", app)
+        tables = json.loads(Path("public/indic.json").read_text())
+        self.assertEqual(tables["hi"]["matras"]["ॉ"], "o")
+        self.assertIn("mr", tables)
         destinations = {item["destination"] for item in vercel["rewrites"]}
         self.assertIn("/public/index.html", destinations)
         self.assertNotIn("redirects", vercel)

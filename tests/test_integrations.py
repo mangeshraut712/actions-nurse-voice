@@ -224,6 +224,7 @@ class StaticFallbackTests(unittest.TestCase):
         self.assertIn("/api/status", app)
         self.assertIn("Static demo", app)
         self.assertIn("copybook.json", app)
+        self.assertIn("indic.json", app)
         self.assertIn("LINE_SPLIT", app)
         self.assertIn("scriptLang", app)
         self.assertIn("abortDictate", app)
