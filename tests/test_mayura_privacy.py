@@ -187,7 +187,8 @@ class MayuraPrivacyTests(unittest.TestCase):
                 "log": LOG, "lang": "hi", "owner": "Asha",
                 "severity": "high", "collaborators": ["Ravi"],
             })
-        self.assertEqual(data["mode"], "offline")
+        self.assertEqual(data["mode"], "live")
+        self.assertEqual(data["handoff_summary"], HANDOFF)
         assert_clean_translation(self, data["handoff_summary"])
         self.assertNotIn(DOTTED_HI, data["markdown"])
 

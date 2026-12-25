@@ -1,0 +1,42 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const app = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public/style.css'), 'utf8');
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+assert(html.includes('Beta-Tester Field Report'), 'field report title missing');
+assert(html.includes('id="telemetryMatrix"'), 'telemetry matrix missing');
+assert(html.includes('sarvam-105b-conversations'), '105b telemetry row missing');
+assert(html.includes('mayura:v1'), 'mayura telemetry row missing');
+assert(html.includes('bulbul:v3'), 'bulbul telemetry row missing');
+assert(html.includes('saaras:v4'), 'saaras telemetry row missing');
+assert(html.includes('sarvam-m'), 'sarvam-m telemetry row missing');
+assert(html.includes('टी.के.एन.'), 'placeholder finding missing');
+assert(html.includes('httpx'), 'identifier finding missing');
+assert(html.includes('Copy Handoff Markdown'), 'copy handoff button missing');
+assert(html.includes('Download .md'), 'download md button missing');
+assert(html.includes('id="copyHandoffMarkdown"'), 'diagnosis copy button missing');
+assert(html.includes('id="downloadHandoffMd"'), 'diagnosis download button missing');
+assert(html.includes('id="handoffNotice"'), 'diagnosis handoff notice missing');
+assert(css.includes('.stress-pills[hidden]'), 'hidden stress pills must stay invisible');
+assert(index.split('<body>')[1] === html.split('<body>')[1], 'index.html body must match public/index.html');
+assert(app.includes('function mountWave7'), 'wave7 mount missing');
+assert(app.includes('function recordModelCall'), 'session telemetry recorder missing');
+assert(app.includes('function renderFieldReport'), 'field report renderer missing');
+assert(app.includes('function diagnosisHandoffMarkdown'), 'handoff markdown builder missing');
+assert(app.includes('function redactHandoff'), 'handoff redaction missing');
+assert(app.includes("downloadText(coworkFile"), 'markdown download missing');
+assert(css.includes('.telemetry-matrix'), 'telemetry matrix style missing');
+assert(css.includes('.field-report'), 'field report style missing');
+assert(!app.includes('SARVAM_API_KEY'), 'frontend must not mention the API key name');
+assert(app.indexOf('function mountWave6') < app.indexOf('function mountWave7'), 'wave7 helpers must stay after wave6');
+
+console.log('wave7 frontend checks passed');

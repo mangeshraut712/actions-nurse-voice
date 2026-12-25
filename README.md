@@ -19,9 +19,9 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 1. Confirm the header badge reads **Live Sarvam** or **Offline replay**, and the trust bar reads **11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing**.
 2. Press **Run 2:07 AM Live Demo**. Watch the 11-product pipeline light up, keep `httpx` in Latin script, and hear Bulbul when audio is available.
 3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
-4. Open **Cowork**, keep the Python sample, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path.
-5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`.
-6. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and `GET /api/status` (`product_count: 11`).
+4. Open **Cowork**, keep the Python sample, switch to Hindi, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path, `httpx` stays Latin, and Python failures recommend `pip` / `pytest` commands rather than `package.json`.
+5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v3`, `saaras:v4` and `sarvam-m`.
+6. Press **Copy Handoff Markdown** or **Download .md** to export the redacted incident brief. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and `GET /api/status` (`product_count: 11`).
 
 ## 3-command quickstart
 
@@ -103,6 +103,7 @@ These are the edge cases this harness actually hit, and the fixes that stayed in
 - **Code-mixed Latin identifier preservation.** Tracebacks mix English errors with Indian-language briefings. `httpx`, `tests/test_checkout.py`, `TS2305` and `package.json` stay in Latin script in every language so a developer can search the original log.
 - **Local secret redaction before Sarvam calls.** Translate and Cowork sanitize `Authorization: Bearer …`, GitHub tokens and credential URLs on this server before any Mayura or 105B request. The stress harness asserts that `sk_test_sentinel_999`, `ghp_sentinel1234567890` and `https://user:p@ss@db.internal/app` never survive that boundary.
 - **Timestamped GitHub Actions logs.** Live Cowork now strips `##[group]` / `##[error]` prefixes and ISO timestamps, then keeps a 45s `TRANSLATE_TOTAL_TIMEOUT` budget with JSON fence stripping and one retry so a 10–15s 105B + Mayura round-trip does not fall back to offline by accident.
+- **Indic Cowork stayed live when Mayura rejected a glue word.** Live Hindi and Tamil Cowork fell back to offline because segment-safe translation sent the leftover fragment `for` from `ModuleNotFoundError for httpx` to Mayura. A failed glue-word segment now stays in Latin, each Cowork field falls back independently, and a valid `sarvam-105b-conversations` JSON response is no longer discarded.
 
 `api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
@@ -179,7 +180,7 @@ Verified with `python evals/run_eval.py --offline`:
 8. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
 9. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
 10. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
-11. Drop a `.log` file on the build-log pane and confirm diagnosis telemetry. Press **Run 3-Probe Stress Test** and confirm three pass pills plus Latin `httpx` in the Hindi snippet. The same harness is `POST /api/stress-test`.
+11. Drop a `.log` file on the build-log pane and confirm diagnosis telemetry. Press **Run 3-Probe Stress Test** and confirm three pass pills plus Latin `httpx` in the Hindi snippet. The same harness is `POST /api/stress-test`. Confirm the Beta-Tester Field Report matrix and export the redacted handoff with **Copy Handoff Markdown** or **Download .md**.
 
 ## Try it locally
 
@@ -225,7 +226,8 @@ Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled
 9. Use **Hands-free CI triage** for a voice-agent turn. **Cancel turn** stops playback and drops the session.
 10. Use **Content Studio** to generate a Markdown postmortem and optional WAV, then **Sarvam Prism** to render the structured remediation plan.
 11. Use **Cowork** to open a collaborative incident workspace with an assigned checklist, localized handoff and shareable Markdown/JSON brief.
-12. For **Listen to answer** and the original briefing, configure speech output below.
+12. After diagnosis or Cowork, use **Copy Handoff Markdown** or **Download .md** to export the redacted incident brief.
+13. For **Listen to answer** and the original briefing, configure speech output below.
 
 ## Enable Sarvam speech output
 

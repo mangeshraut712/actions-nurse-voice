@@ -89,23 +89,35 @@ textarea{padding:12px;display:block;margin-top:0}
 #languages button{flex:1 1 18%;padding:10px 4px;font-size:15px;min-width:4.6em}
 .tools{justify-content:flex-start;margin:0 0 18px}
 .tools button{background:#0d332c;border:1px solid #598075;color:#f5fff9}
+.tools button:disabled,#copyCoworkMarkdown:disabled,#copyCoworkJson:disabled,#downloadCowork:disabled,#copyHandoffMarkdown:disabled,#downloadHandoffMd:disabled{opacity:.55;cursor:default}
 .hint{color:#536a61;font-size:14px;margin:10px 0}
 .output .hint{color:#b3cec2}
 #report{width:100%;margin:8px 0}
-#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork,#stressHarness{margin-top:20px}
+#dictate,#transliterate,#docTranslate,#voiceAgent,#studio,#prism,#cowork,#stressHarness,#fieldReport{margin-top:20px}
 .drop-zone{position:relative}
 .drop-zone.dragover{outline:3px dashed #59acdf;outline-offset:4px;border-radius:16px}
 .telemetry{display:inline-flex;align-items:center;gap:8px;margin:10px 0 0;padding:5px 10px;border-radius:999px;background:#e7efe8;color:#1d4a3c;font-size:12px;font-weight:700}
 .telemetry.live{background:#d9f5c8;color:#184d2d}
 .telemetry.offline{background:#efe6d6;color:#6a4a16}
 .stress-pills{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.stress-pills[hidden],.telemetry[hidden],.stress-snippet[hidden]{display:none !important}
 .stress-pills span{border-radius:999px;padding:5px 10px;background:#e7efe8;font-size:13px;font-weight:650}
 .stress-pills span.pass{background:#d9f5c8;color:#184d2d}
 .stress-pills span.fail{background:#ffebe4;color:#99341d}
 .stress-snippet{margin:12px 0 0;padding:12px 14px;border-radius:14px;background:#eef5ef;color:#15372f;font-size:16px;line-height:1.5}
+.field-report{margin-top:18px;padding:16px 18px;border-radius:18px;background:#f7faf6;border:1px solid var(--line)}
+.field-report h3{margin:0 0 8px;border:0;padding:0;text-transform:none;letter-spacing:-.2px;font-size:18px;color:var(--ink)}
+.telemetry-matrix{width:100%;border-collapse:collapse;margin:10px 0 0;font-size:13px}
+.telemetry-matrix th,.telemetry-matrix td{padding:8px 10px;border-bottom:1px solid #dce4dc;text-align:left}
+.telemetry-matrix th{color:#2d5a4a;font-size:12px;letter-spacing:.04em}
+.telemetry-matrix td[data-status].live{color:#184d2d;font-weight:700}
+.telemetry-matrix td[data-status].offline{color:#6a4a16;font-weight:700}
+.field-findings{margin:14px 0 0;padding-left:20px;color:var(--muted);font-size:14px}
+.field-findings li{margin:8px 0}
+.field-findings b{color:var(--ink)}
 #runStressTest{background:#183f34;color:white}
 #dictate textarea,#studio textarea,#prism textarea,#cowork textarea{height:180px}
-#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio,#runCowork,#copyCoworkMarkdown,#copyCoworkJson,#downloadCowork{background:#183f34;color:white}
+#copyNote,#dictateSend,#runTransliterate,#runDocTranslate,#agentTurn,#runStudio,#runPrism,#downloadStudio,#runCowork,#copyCoworkMarkdown,#copyCoworkJson,#downloadCowork,#copyHandoffMarkdown,#downloadHandoffMd{background:#183f34;color:white}
 #transliterate textarea,#docTranslate textarea,#voiceAgent textarea,#prismReport{height:auto;min-height:84px}
 #cowork input[type="text"],#cowork select{width:100%}
 #cowork input[type="text"]{font:inherit;border:1px solid #d6e0da;border-radius:10px;color:inherit;background:white;padding:9px 15px;font-weight:550;cursor:text;font-size:15px}
