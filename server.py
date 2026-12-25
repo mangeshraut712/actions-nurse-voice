@@ -629,8 +629,9 @@ def diagnose_request(data):
     return payload
 
 
-MAX_LIVE_PROSE_SEGMENTS = 8
+MAX_LIVE_PROSE_SEGMENTS = 4
 LIVE_SEGMENT_TIMEOUT = 10
+LIVE_TOTAL_TIMEOUT = 15.0
 
 
 def _needs_conversion(chunk):
@@ -644,13 +645,19 @@ def _convert_prose_segments(text, convert_core, error="transliterate"):
         raise VoiceError(error)
     converted_parts = []
     source_seen = None
+    started = time.monotonic()
     for kind, chunk in parts:
         if kind == "id" or not _needs_conversion(chunk):
             converted_parts.append(chunk)
             continue
+        remaining = LIVE_TOTAL_TIMEOUT - (time.monotonic() - started)
+        if remaining <= 0:
+            raise VoiceError(error)
         lead = chunk[:len(chunk) - len(chunk.lstrip())]
         trail = chunk[len(chunk.rstrip()):]
-        converted, source_seen = convert_core(chunk.strip(), source_seen)
+        converted, source_seen = convert_core(
+            chunk.strip(), source_seen, min(LIVE_SEGMENT_TIMEOUT, remaining)
+        )
         converted_parts.append(lead + converted + trail)
     restored = "".join(converted_parts)
     if placeholder_leaked(restored):
@@ -673,11 +680,11 @@ def transliterate_text(text, source, target):
     if not keyed():
         return local_transliterate(text, source_lang, target_lang)
     try:
-        def convert_core(core, source_seen):
+        def convert_core(core, source_seen, timeout):
             payload = {"input": core, "source_language_code": source_code,
                        "target_language_code": target_code, "numerals_format": "international"}
             obj = request_json("transliterate", json.dumps(payload).encode(), "application/json",
-                               timeout=LIVE_SEGMENT_TIMEOUT)
+                               timeout=timeout)
             converted = obj.get("transliterated_text") if isinstance(obj, dict) else None
             if not isinstance(converted, str) or not converted.strip():
                 raise VoiceError("transliterate")

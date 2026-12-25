@@ -122,6 +122,37 @@ class IdentifierProtectionTests(unittest.TestCase):
         self.assertIn("httpx", data["transliterated_text"])
         self.assertFalse(placeholder_leaked(data["transliterated_text"]))
 
+    def test_transliteration_falls_back_when_live_budget_is_exhausted(self):
+        clock = {"now": 100.0}
+        timeouts = []
+
+        def fake_monotonic():
+            return clock["now"]
+
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            timeouts.append(timeout)
+            clock["now"] += 10
+            payload = json.loads(body)
+            return {"transliterated_text": payload["input"],
+                    "source_language_code": payload["source_language_code"]}
+
+        with patch("server.keyed", return_value=True), \
+                patch("server.time.monotonic", side_effect=fake_monotonic), \
+                patch("server.request_json", side_effect=fake_request) as request:
+            data = server.dispatch("/api/transliterate", {
+                "text": "Run pytest on tests/test_app.py because import httpx failed.",
+                "source": "en",
+                "target": "hi",
+            })
+        self.assertEqual(data["mode"], "local")
+        self.assertGreaterEqual(request.call_count, 1)
+        self.assertLess(request.call_count, 4)
+        self.assertTrue(all(timeout <= server.LIVE_SEGMENT_TIMEOUT for timeout in timeouts))
+        self.assertTrue(all(timeout <= server.LIVE_TOTAL_TIMEOUT for timeout in timeouts))
+        self.assertIn("httpx", data["transliterated_text"])
+        self.assertIn("pytest", data["transliterated_text"])
+        self.assertFalse(placeholder_leaked(data["transliterated_text"]))
+
     def test_mangled_sarvam_placeholders_fall_back_without_leaks(self):
         with patch("server.keyed", return_value=True), patch("server.request_json") as request:
             request.return_value = {
