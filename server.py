@@ -34,11 +34,11 @@ TECH_TOKEN = re.compile(
     r"|'[A-Za-z_][\w./:-]*'"
     r'|"[A-Za-z_][\w./:-]*"'
     r"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b"
-    r"|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b"
     r"|\b(?:package\.json|package-lock\.json)\b"
+    r"|(?:[A-Za-z]:)?(?:\./|\../|/)?(?:[\w.-]+/)+[\w.-]+"
+    r"|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b"
     r"|\b[A-Za-z_][\w]*[A-Z][\w]*\b"
     r"|\b[a-z]+(?:_[a-z0-9]+)+\b"
-    r"|(?:[A-Za-z]:)?(?:\./|\../|/)?(?:[\w.-]+/)+[\w.-]+"
     r"|\b(?:httpx|lodash|pytest|npm|tsc)\b"
 )
 DOC_TERMINAL = {"completed", "partially_completed", "failed", "rejected"}

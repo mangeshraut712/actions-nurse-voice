@@ -633,7 +633,7 @@ async function boot() {
   sample();
   mountWave2();
 }
-const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b(?:package\.json|package-lock\.json)\b|\b[A-Za-z_][\w]*[A-Z][\w]*\b|\b[a-z]+(?:_[a-z0-9]+)+\b|(?:[A-Za-z]:)?(?:\.\/|\.\.\/|\/)?(?:[\w.-]+\/)+[\w.-]+|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
+const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b(?:package\.json|package-lock\.json)\b|(?:[A-Za-z]:)?(?:\.\/|\.\.\/|\/)?(?:[\w.-]+\/)+[\w.-]+|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b[A-Za-z_][\w]*[A-Z][\w]*\b|\b[a-z]+(?:_[a-z0-9]+)+\b|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
 const CHECKS = {
   python: ['Confirm the failing step runs in the same environment that installed dependencies.','Search the repository for the missing module name in Latin script.','Compare the test interpreter with the package installation command.'],
   typescript: ['Open the failing revision and compare the imported name with the module exports.','Search for TS2305 and the missing export name exactly.','Rebuild after aligning the import with an actual exported symbol.'],

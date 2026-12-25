@@ -53,6 +53,18 @@ class TransliterationTests(unittest.TestCase):
         self.assertLess(data["transliterated_text"].index("httpx"), data["transliterated_text"].index("TS2305"))
         self.assertFalse(data["transliterated_text"].endswith("httpx TS2305"))
 
+    def test_paths_with_snake_or_camel_segments_stay_intact(self):
+        data = local_transliterate(
+            "Check node_modules/typescript and my_module/config before fetchUser/index.ts",
+            "en", "hi",
+        )
+        for token in ("node_modules/typescript", "my_module/config", "fetchUser/index.ts"):
+            self.assertIn(token, data["transliterated_text"])
+        self.assertEqual(
+            data["preserved"],
+            ["node_modules/typescript", "my_module/config", "fetchUser/index.ts"],
+        )
+
     def test_live_transliterate_falls_back_when_sarvam_fails(self):
         with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=server.VoiceError("balance")):
             data = server.dispatch("/api/transliterate", {
