@@ -388,27 +388,41 @@ SECRETISH = re.compile(
     r")"
 )
 REDACTED = "[REDACTED]"
+TRANSLATE_SECRETISH = re.compile(
+    r"(?i)("
+    r"authorization:\s*bearer\s+\S+"
+    r"|bearer\s+[A-Za-z0-9._\-+/=]{16,}"
+    r"|api[\s_-]?key\s*[:=]\s*\S+"
+    r"|password\s*[:=]\s*\S+"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|aws_secret_access_key\s*[:=]\s*\S+"
+    r"|https?://[^/\s]+:[^@/\s]+@[^\s]+"
+    r")"
+)
 
 
 def redact_secrets(text):
     if not isinstance(text, str):
         return text
-    return SECRETISH.sub(REDACTED, text)
+    return TRANSLATE_SECRETISH.sub(REDACTED, text)
 
 
-def _translate_mayura_input(text, source_code, target_code, model):
-    if not text or placeholder_leaked(text) or "TKN" in text:
+def _translate_mayura_input(text, source_code, target_code, model, timeout=45):
+    if not text or placeholder_leaked(text):
         raise VoiceError("translate")
     payload = {"input": text, "source_language_code": source_code,
                "target_language_code": target_code, "model": model,
                "mode": "formal", "numerals_format": "international"}
-    obj = request_json("translate", json.dumps(payload).encode(), "application/json")
+    obj = request_json("translate", json.dumps(payload).encode(), "application/json",
+                       timeout=timeout)
     translated = obj.get("translated_text") if isinstance(obj, dict) else None
     if not isinstance(translated, str) or not translated.strip():
         raise VoiceError("translate")
     if placeholder_leaked(translated):
         raise VoiceError("translate")
-    source_seen = obj.get("source_language_code", source_code) if isinstance(obj, dict) else source_code
+    source_seen = obj.get("source_language_code") if isinstance(obj, dict) else None
     return translated.strip(), source_seen
 
 
@@ -433,31 +447,35 @@ def translate_text(text, source, target, model="mayura:v1"):
                 "target_language_code": target_code, "model": model}
     parts, held = split_translate_tokens(cleaned)
     live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
-    source_seen = source_code
+    source_seen = None
+    started = time.monotonic()
     if not live_segments:
         restored = cleaned
-    elif len(live_segments) > MAX_LIVE_PROSE_SEGMENTS:
-        translated, source_seen = _translate_mayura_input(cleaned, source_code, target_code, model)
-        restored = _ensure_held_tokens(translated, held)
     else:
         converted_parts = []
         for kind, chunk in parts:
             if kind == "id" or not _needs_conversion(chunk):
                 converted_parts.append(chunk)
                 continue
+            remaining = LIVE_TOTAL_TIMEOUT - (time.monotonic() - started)
+            if remaining <= 0:
+                raise VoiceError("translate")
             lead = chunk[:len(chunk) - len(chunk.lstrip())]
             trail = chunk[len(chunk.rstrip()):]
-            translated, source_seen = _translate_mayura_input(
-                chunk.strip(), source_code, target_code, model
+            translated, seen = _translate_mayura_input(
+                chunk.strip(), source_code, target_code, model,
+                timeout=min(LIVE_SEGMENT_TIMEOUT, remaining),
             )
+            if source_seen is None and isinstance(seen, str) and seen.strip() and seen != "auto":
+                source_seen = seen
             converted_parts.append(lead + translated + trail)
         restored = "".join(converted_parts)
         restored = _ensure_held_tokens(restored, held)
     restored = re.sub(r"\s+", " ", restored).strip()
-    if placeholder_leaked(restored) or "TKN" in restored:
+    if placeholder_leaked(restored):
         raise VoiceError("translate")
     identifiers = [token for token in held if not token.startswith("[")]
-    return {"translated_text": restored, "source_language_code": source_seen,
+    return {"translated_text": restored, "source_language_code": source_seen or source_code,
             "target_language_code": target_code, "model": model, "preserved": identifiers}
 
 

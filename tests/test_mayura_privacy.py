@@ -58,6 +58,8 @@ class MayuraPrivacyTests(unittest.TestCase):
         self.assertTrue(placeholder_leaked(DOTTED_HI))
         self.assertTrue(placeholder_leaked("टीकेएन0टीकेएन"))
         self.assertTrue(placeholder_leaked("TKN0TKN"))
+        self.assertTrue(placeholder_leaked("टी के ए 0 ट के एन"))
+        self.assertTrue(placeholder_leaked("टी के ए ट के एन"))
 
     def test_translate_never_sends_placeholders_and_restores_identifiers(self):
         seen = []
@@ -204,3 +206,87 @@ class MayuraPrivacyTests(unittest.TestCase):
             self.assertFalse(placeholder_leaked(blob), blob)
         self.assertIn("httpx", diagnose["script"])
         self.assertIn("httpx", studio["markdown"])
+
+    def test_identifier_with_tkn_substring_is_preserved(self):
+        seen = []
+
+        def tracking_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            seen.append(payload["input"])
+            self.assertNotIn("myTKNFlag", payload["input"])
+            self.assertFalse(placeholder_leaked(payload["input"]), payload["input"])
+            return {"translated_text": "मॉड्यूल गायब है।", "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=tracking_request):
+            data = server.translate_text("Missing module myTKNFlag in the job.", "en", "hi")
+        self.assertTrue(seen)
+        self.assertIn("myTKNFlag", data["translated_text"])
+        self.assertFalse(placeholder_leaked(data["translated_text"]))
+
+    def test_ordinary_bearer_phrase_is_not_redacted(self):
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            self.assertIn("bearer token", payload["input"].lower())
+            self.assertNotIn("[REDACTED]", payload["input"])
+            return {"translated_text": payload["input"], "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=fake_request):
+            data = server.translate_text(
+                "The bearer token expired during login for httpx.", "en", "hi"
+            )
+        self.assertIn("bearer token", data["translated_text"].lower())
+        self.assertNotIn("[REDACTED]", data["translated_text"])
+        self.assertIn("httpx", data["translated_text"])
+
+    def test_identifier_heavy_text_still_segments_instead_of_sending_tokens(self):
+        seen = []
+        text = "Run pytest on tests/test_app.py because import httpx failed with TS2305 and retry pytest."
+
+        def tracking_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body)
+            seen.append(payload)
+            self.assertLessEqual(timeout, server.LIVE_SEGMENT_TIMEOUT)
+            for token in ("pytest", "tests/test_app.py", "httpx", "TS2305", "TKN"):
+                self.assertNotIn(token, payload["input"])
+            return {"translated_text": "जाँच जारी रखें", "source_language_code": "en-IN"}
+
+        with patch("server.request_json", side_effect=tracking_request):
+            data = server.translate_text(text, "en", "hi")
+        self.assertGreater(len(seen), 1)
+        for token in ("pytest", "tests/test_app.py", "httpx", "TS2305"):
+            self.assertIn(token, data["translated_text"])
+        self.assertFalse(placeholder_leaked(data["translated_text"]))
+
+    def test_auto_source_keeps_first_detected_language(self):
+        calls = {"n": 0}
+
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            calls["n"] += 1
+            source = "en-IN" if calls["n"] == 1 else "hi-IN"
+            return {"translated_text": "खंड", "source_language_code": source}
+
+        with patch("server.request_json", side_effect=fake_request):
+            data = server.translate_text(
+                "Python could not import httpx. Compare the installer.", "auto", "hi"
+            )
+        self.assertGreaterEqual(calls["n"], 2)
+        self.assertEqual(data["source_language_code"], "en-IN")
+
+    def test_segmented_translation_fails_when_budget_is_exhausted(self):
+        clock = {"now": 50.0}
+
+        def fake_monotonic():
+            return clock["now"]
+
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            clock["now"] += 10
+            return {"translated_text": "खंड", "source_language_code": "en-IN"}
+
+        with patch("server.time.monotonic", side_effect=fake_monotonic), \
+                patch("server.request_json", side_effect=fake_request):
+            with self.assertRaises(server.VoiceError):
+                server.translate_text(
+                    "Run pytest on tests/test_app.py because import httpx failed.",
+                    "en",
+                    "hi",
+                )
