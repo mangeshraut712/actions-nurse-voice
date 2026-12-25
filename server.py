@@ -383,22 +383,18 @@ def translate_text(text, source, target, model="mayura:v1"):
     if source_code == target_code:
         return {"translated_text": text.strip(), "source_language_code": source_code,
                 "target_language_code": target_code, "model": model}
-
-    def convert_core(core, source_seen):
-        payload = {"input": core, "source_language_code": source_code,
-                   "target_language_code": target_code, "model": model,
-                   "mode": "formal", "numerals_format": "international"}
-        obj = request_json("translate", json.dumps(payload).encode(), "application/json")
-        translated = obj.get("translated_text") if isinstance(obj, dict) else None
-        if not isinstance(translated, str) or not translated.strip():
-            raise VoiceError("translate")
-        if placeholder_leaked(translated):
-            raise VoiceError("translate")
-        seen = obj.get("source_language_code", source_seen or source_code)
-        return translated.strip(), seen
-
-    restored, held, source_seen = _convert_prose_segments(text.strip(), convert_core, error="translate")
-    return {"translated_text": restored, "source_language_code": source_seen or source_code,
+    masked, held = protect_tokens(text.strip())
+    payload = {"input": masked, "source_language_code": source_code,
+               "target_language_code": target_code, "model": model,
+               "mode": "formal", "numerals_format": "international"}
+    obj = request_json("translate", json.dumps(payload).encode(), "application/json")
+    translated = obj.get("translated_text") if isinstance(obj, dict) else None
+    if not isinstance(translated, str) or not translated.strip():
+        raise VoiceError("translate")
+    restored = indic_restore(translated, held)
+    if placeholder_leaked(restored):
+        raise VoiceError("translate")
+    return {"translated_text": restored, "source_language_code": obj.get("source_language_code", source_code),
             "target_language_code": target_code, "model": model, "preserved": held}
 
 
@@ -633,12 +629,23 @@ def diagnose_request(data):
     return payload
 
 
+MAX_LIVE_PROSE_SEGMENTS = 8
+LIVE_SEGMENT_TIMEOUT = 10
+
+
+def _needs_conversion(chunk):
+    return any(char.isalpha() for char in chunk)
+
+
 def _convert_prose_segments(text, convert_core, error="transliterate"):
     parts, held = split_identifiers(text)
+    live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
+    if len(live_segments) > MAX_LIVE_PROSE_SEGMENTS:
+        raise VoiceError(error)
     converted_parts = []
     source_seen = None
     for kind, chunk in parts:
-        if kind == "id" or not chunk.strip():
+        if kind == "id" or not _needs_conversion(chunk):
             converted_parts.append(chunk)
             continue
         lead = chunk[:len(chunk) - len(chunk.lstrip())]
@@ -669,7 +676,8 @@ def transliterate_text(text, source, target):
         def convert_core(core, source_seen):
             payload = {"input": core, "source_language_code": source_code,
                        "target_language_code": target_code, "numerals_format": "international"}
-            obj = request_json("transliterate", json.dumps(payload).encode(), "application/json")
+            obj = request_json("transliterate", json.dumps(payload).encode(), "application/json",
+                               timeout=LIVE_SEGMENT_TIMEOUT)
             converted = obj.get("transliterated_text") if isinstance(obj, dict) else None
             if not isinstance(converted, str) or not converted.strip():
                 raise VoiceError("transliterate")

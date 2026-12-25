@@ -90,7 +90,7 @@ class IdentifierProtectionTests(unittest.TestCase):
             assert_identifiers(self, offline["transliterated_text"])
 
     def test_live_sarvam_never_sees_or_returns_placeholder_tokens(self):
-        def fake_request(path, body, mime):
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
             payload = json.loads(body)
             self.assertEqual(path, "transliterate")
             self.assertNotIn("TKN", payload["input"])
@@ -110,6 +110,17 @@ class IdentifierProtectionTests(unittest.TestCase):
                 self.assertEqual(data["mode"], "sarvam")
                 assert_identifiers(self, data["transliterated_text"])
                 self.assertEqual(data["target_language_code"], LANGUAGE_CODES[target])
+
+    def test_identifier_heavy_transliteration_falls_back_instead_of_fanning_out(self):
+        text = " ".join(f"word{index} httpx" for index in range(12))
+        with patch("server.keyed", return_value=True), patch("server.request_json") as request:
+            data = server.dispatch("/api/transliterate", {
+                "text": text, "source": "en", "target": "hi"
+            })
+        request.assert_not_called()
+        self.assertEqual(data["mode"], "local")
+        self.assertIn("httpx", data["transliterated_text"])
+        self.assertFalse(placeholder_leaked(data["transliterated_text"]))
 
     def test_mangled_sarvam_placeholders_fall_back_without_leaks(self):
         with patch("server.keyed", return_value=True), patch("server.request_json") as request:
