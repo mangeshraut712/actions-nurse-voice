@@ -295,6 +295,11 @@ class Wave2UiTests(unittest.TestCase):
         self.assertIn("/api/prism/diagnose", app)
         self.assertIn("/api/transliterate", app)
         self.assertIn("localIndicToLatin", app)
+        self.assertIn("localDocumentConvert", app)
+        self.assertIn("[A-Za-z_][\\w]*[A-Z][\\w]*", app)
+        self.assertIn("[a-z]+(?:_[a-z0-9]+)+", app)
+        self.assertIn("(?:[\\w.-]+\\/)+[\\w.-]+", app)
+        self.assertIn("(?:\\.\\/|\\.\\.\\/|\\/)?", app)
         self.assertIn("indic.json", app)
         self.assertNotIn("[^\\x00-\\x7F]", app)
         tables = json.loads(Path("public/indic.json").read_text())
@@ -307,3 +312,12 @@ class Wave2UiTests(unittest.TestCase):
         self.assertIn("/public/index.html", destinations)
         self.assertNotIn("redirects", vercel)
         self.assertNotIn("/public/index.html", json.dumps(vercel.get("redirects", [])))
+
+    def test_static_fallback_matches_server_conversion(self):
+        result = subprocess.run(
+            ["node", "tests/static_fallback.mjs"],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("static fallback checks passed", result.stdout)

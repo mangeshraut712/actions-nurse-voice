@@ -633,7 +633,7 @@ async function boot() {
   sample();
   mountWave2();
 }
-const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b(?:package\.json|package-lock\.json)\b|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
+const TECH = /`[^`]+`|'[A-Za-z_][\w./:-]*'|"[A-Za-z_][\w./:-]*"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b|\b(?:package\.json|package-lock\.json)\b|\b[A-Za-z_][\w]*[A-Z][\w]*\b|\b[a-z]+(?:_[a-z0-9]+)+\b|(?:[A-Za-z]:)?(?:\.\/|\.\.\/|\/)?(?:[\w.-]+\/)+[\w.-]+|\b(?:httpx|lodash|pytest|npm|tsc)\b/g;
 const CHECKS = {
   python: ['Confirm the failing step runs in the same environment that installed dependencies.','Search the repository for the missing module name in Latin script.','Compare the test interpreter with the package installation command.'],
   typescript: ['Open the failing revision and compare the imported name with the module exports.','Search for TS2305 and the missing export name exactly.','Rebuild after aligning the import with an actual exported symbol.'],
@@ -664,12 +664,12 @@ function localProtect(text) {
   const masked = text.replace(TECH, token => { held.push(token); return ' TKN'+(held.length-1)+'TKN '; });
   return {masked, held};
 }
-function localRestore(text, held) {
+function localRestore(text, held, collapse=true) {
   held.forEach((token, index) => {
     const marker = 'TKN'+index+'TKN';
     text = text.includes(marker) ? text.replace(marker, token) : (text.includes(token) ? text : text+' '+token);
   });
-  return text.replace(/\s+/g,' ').trim();
+  return collapse ? text.replace(/\s+/g,' ').trim() : text;
 }
 function scriptFor(lang, text) {
   if (indicTables?.[lang]) return indicTables[lang];
@@ -745,7 +745,7 @@ function localLatinToIndic(text, lang) {
     return token[0] === token[0].toUpperCase() ? built.charAt(0).toUpperCase() + built.slice(1) : built;
   });
 }
-function localTransliterate(text, source, target) {
+function localTransliterate(text, source, target, collapse=true) {
   const {masked, held} = localProtect(text);
   let converted = masked;
   if (source !== target) {
@@ -753,7 +753,11 @@ function localTransliterate(text, source, target) {
     else if (source === 'en') converted = localLatinToIndic(masked, target);
     else converted = localLatinToIndic(localIndicToLatin(masked, source), target);
   }
-  return {transliterated_text: localRestore(converted, held), mode: 'local', preserved: held};
+  return {transliterated_text: localRestore(converted, held, collapse), mode: 'local', preserved: held};
+}
+function localDocumentConvert(text, source, target) {
+  if (source === target) return text;
+  return localTransliterate(text, source, target, false).transliterated_text;
 }
 function localPrism(log, report) {
   const found = diagnoseLocal(log);
@@ -817,17 +821,12 @@ $('runDocTranslate').onclick = async () => {
   try {
     const data = live
       ? await (await post('/api/translate-document',{filename:'incident.txt', content:text, encoding:'text', source:$('docSource').value, target:$('docTarget').value})).json()
-      : {translated_text: ($('docTarget').value === 'en' && $('docSource').value !== 'en')
-          ? localTransliterate(text, $('docSource').value, 'en').transliterated_text
-          : text, mode:'local', notice:'Static demo · document stayed on this device.'};
+      : {translated_text: localDocumentConvert(text, $('docSource').value, $('docTarget').value),
+          mode:'local', notice:'Static demo · document stayed on this device.'};
     $('docOutput').value = data.translated_text;
     $('docNotice').textContent = data.notice || (data.mode+' document translation');
   } catch {
-    $('docOutput').value = ($('docTarget').value === 'en' && $('docSource').value !== 'en')
-      ? localTransliterate(text, $('docSource').value, 'en').transliterated_text
-      : (($('docSource').value === 'en' && $('docTarget').value !== 'en')
-        ? localTransliterate(text, 'en', $('docTarget').value).transliterated_text
-        : text);
+    $('docOutput').value = localDocumentConvert(text, $('docSource').value, $('docTarget').value);
     $('docNotice').textContent = 'Live document translation failed, so a local conversion stayed on this device.';
   }
 };
