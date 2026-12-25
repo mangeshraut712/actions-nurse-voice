@@ -35,6 +35,9 @@ assert(app.includes('function diagnosisHandoffMarkdown'), 'handoff markdown buil
 assert(app.includes('function redactHandoff'), 'handoff redaction missing');
 assert(app.includes('password'), 'handoff redaction must cover password assignments');
 assert(app.includes('clearCoworkExport'), 'stale cowork export must be cleared');
+assert(app.includes('function redactHandoffJson'), 'JSON export must redact without breaking quotes');
+assert(app.includes("$('coworkChecklist').replaceChildren()"), 'reset must clear the previous Cowork checklist');
+assert(app.includes("recordModelCall('bulbul:v3', null, 'OFFLINE')"), 'failed demo speech must clear stale Bulbul LIVE status');
 assert(app.includes("recordModelCall('sarvam-m', null, 'listed')"), 'sarvam-m must not be marked live by the stress harness');
 assert(app.includes("recordModelCall('mayura:v1', translated.ms, 'LIVE')"), 'pager demo must record Mayura telemetry');
 assert(app.includes("recordModelCall('bulbul:v3', spokenRes.ms, 'LIVE')"), 'pager demo must record Bulbul telemetry');

@@ -912,16 +912,33 @@ function downloadText(name, text, type) {
 }
 function redactHandoff(text) {
   return String(text || '')
-    .replace(/authorization:\s*bearer\s+\S+/ig, 'Authorization: Bearer [REDACTED]')
-    .replace(/\bbearer\s+\S+/ig, 'Bearer [REDACTED]')
-    .replace(/\bapi[\s_-]?key\s*[:=]\s*\S+/ig, 'api_key=[REDACTED]')
-    .replace(/\b(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*\S+/ig, 'token=[REDACTED]')
-    .replace(/\btoken\s*[:=]\s*\S+/ig, 'token=[REDACTED]')
-    .replace(/\bpassword\s*[:=]\s*\S+/ig, 'password=[REDACTED]')
+    .replace(/authorization:\s*bearer\s+[^\s"]+/ig, 'Authorization: Bearer [REDACTED]')
+    .replace(/\bbearer\s+[^\s"]+/ig, 'Bearer [REDACTED]')
+    .replace(/\bapi[\s_-]?key\s*[:=]\s*[^\s"]+/ig, 'api_key=[REDACTED]')
+    .replace(/\b(?:access|refresh|id|auth|github)[_-]?token\s*[:=]\s*[^\s"]+/ig, 'token=[REDACTED]')
+    .replace(/\btoken\s*[:=]\s*[^\s"]+/ig, 'token=[REDACTED]')
+    .replace(/\bpassword\s*[:=]\s*[^\s"]+/ig, 'password=[REDACTED]')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED]')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED]')
-    .replace(/\baws_secret_access_key\s*[:=]\s*\S+/ig, 'aws_secret_access_key=[REDACTED]')
-    .replace(/https?:\/\/[^/\s]+:[^@/\s]+@[^\s]+/g, '[REDACTED]');
+    .replace(/\baws_secret_access_key\s*[:=]\s*[^\s"]+/ig, 'aws_secret_access_key=[REDACTED]')
+    .replace(/https?:\/\/[^/\s"]+:[^@/\s"]+@[^\s"]+/g, '[REDACTED]');
+}
+function redactJsonValue(value) {
+  if (typeof value === 'string') return redactHandoff(value);
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = redactJsonValue(item);
+    return out;
+  }
+  return value;
+}
+function redactHandoffJson(text) {
+  try {
+    return JSON.stringify(redactJsonValue(JSON.parse(text)), null, 2);
+  } catch {
+    return redactHandoff(text);
+  }
 }
 let coworkExport = null;
 function clearCoworkExport() {
@@ -929,6 +946,16 @@ function clearCoworkExport() {
   if ($('coworkMarkdown')) $('coworkMarkdown').value = '';
   if ($('coworkJson')) $('coworkJson').value = '';
   if ($('coworkHandoff')) $('coworkHandoff').value = '';
+  if ($('coworkChecklist')) $('coworkChecklist').replaceChildren();
+  if ($('coworkMeta')) {
+    $('coworkMeta').replaceChildren();
+    $('coworkMeta').hidden = true;
+  }
+  if ($('coworkNotice')) $('coworkNotice').textContent = '';
+  if ($('coworkTelemetry')) {
+    $('coworkTelemetry').hidden = true;
+    $('coworkTelemetry').textContent = '';
+  }
   if ($('copyCoworkMarkdown')) $('copyCoworkMarkdown').disabled = true;
   if ($('copyCoworkJson')) $('copyCoworkJson').disabled = true;
   if ($('downloadCowork')) $('downloadCowork').disabled = true;
@@ -1254,7 +1281,7 @@ $('copyCoworkMarkdown').onclick = async () => {
   catch { $('coworkNotice').textContent = 'Copy the Markdown brief from the text box.'; }
 };
 $('copyCoworkJson').onclick = async () => {
-  try { await navigator.clipboard.writeText(redactHandoff($('coworkJson').value)); $('coworkNotice').textContent = 'JSON brief copied.'; }
+  try { await navigator.clipboard.writeText(redactHandoffJson($('coworkJson').value)); $('coworkNotice').textContent = 'JSON brief copied.'; }
   catch { $('coworkNotice').textContent = 'Copy the JSON brief from the text box.'; }
 };
 $('downloadCowork').onclick = () => downloadText(coworkFile, redactHandoff($('coworkMarkdown').value), 'text/markdown');
@@ -1612,6 +1639,7 @@ async function runPagerDemo() {
       } catch {
         liveFallbacks += 1;
         pulseProduct('bulbul', null, 'replay');
+        recordModelCall('bulbul:v3', null, 'OFFLINE');
       }
     }
     if (!played) {

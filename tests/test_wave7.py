@@ -215,6 +215,8 @@ class Wave7UiTests(unittest.TestCase):
         self.assertIn("mountWave7", app)
         self.assertIn("recordModelCall", app)
         self.assertIn("diagnosisHandoffMarkdown", app)
+        self.assertIn("redactHandoffJson", app)
+        self.assertIn("coworkChecklist", app)
         self.assertIn(".telemetry-matrix", css)
         self.assertIn("Beta-Tester Field Report", readme)
         self.assertIn("Copy Handoff Markdown", readme)
