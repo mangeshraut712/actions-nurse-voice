@@ -36,6 +36,7 @@ assert(app.includes('function runStressTest'), 'stress runner missing');
 assert(app.includes('analyze(payload.text)'), 'log drops must reuse analyze so stale results cannot overwrite');
 assert(app.includes("fetch('/api/stress-test'"), 'stress test must not share the diagnose abort controller');
 assert(!app.includes('if (currentLog) analyze(currentLog)'), 'language switch must keep the cached diagnosis');
+assert(!app.includes('data.scripts[lang] = data.script'), 'late diagnose responses must not overwrite the current language briefing');
 assert(css.includes('.drop-zone.dragover'), 'drop highlight missing');
 assert(css.includes('.stress-pills span.pass'), 'pass pill style missing');
 assert(css.includes('.telemetry.live'), 'live telemetry style missing');

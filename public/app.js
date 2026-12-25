@@ -153,8 +153,6 @@ async function analyze(log) {
     if (data.latency_ms == null) data.latency_ms = Math.round(performance.now() - started);
     if (id !== version) return;
     renderLog(log, data);
-    if (data.script && data.scripts) data.scripts[lang] = data.script;
-    if (data.script) { $('script').textContent = data.script; $('script').lang = lang; }
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
     pulseProduct('prism', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
   } catch {
