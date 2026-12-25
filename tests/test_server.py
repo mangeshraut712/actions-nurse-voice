@@ -69,6 +69,8 @@ class VoiceTests(unittest.TestCase):
             r = c.getresponse()
             self.assertEqual(r.status,status, route)
             self.assertEqual(r.getheader("Cache-Control"),"no-store")
+            if route == "/replay.html":
+                self.assertIn("unsafe-inline", r.getheader("Content-Security-Policy"))
             r.read()
             c.close()
 

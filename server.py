@@ -25,8 +25,8 @@ LANG_KEYS = tuple(LANGUAGES)
 DEFAULT_SPEAKERS = {"bulbul:v4-flash": "shubh_enhi_ads", "bulbul:v3": "shubh"}
 TECH_TOKEN = re.compile(
     r"`[^`]+`"
-    r"|'[^'\n]+'"
-    r'|"[^"\n]+"'
+    r"|'[A-Za-z_][\w./:-]*'"
+    r'|"[A-Za-z_][\w./:-]*"'
     r"|\b(?:TS\d+|ENOSPC|EUSAGE|ERR!)\b"
     r"|\b[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+\b"
     r"|\b(?:package\.json|package-lock\.json)\b"
@@ -361,7 +361,11 @@ def dictate(audio_b64, lang, log):
     tbody, tmime = multipart(translate_fields, audio, ext, filename="dictate")
     translated = request_json("speech-to-text", tbody, tmime)
     english_v4 = translated.get("transcript") if isinstance(translated, dict) else None
-    english_legacy, detected = speech_translate(audio, ext)
+    english_legacy, detected = None, None
+    try:
+        english_legacy, detected = speech_translate(audio, ext)
+    except VoiceError:
+        english_legacy = None
     english = (english_v4 or english_legacy or transcript).strip()
     kind, line, evidence = "unknown", None, None
     if isinstance(log, str) and log.strip():
@@ -539,13 +543,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send_data(self, value, status=200, mime="application/json"):
+    def send_data(self, value, status=200, mime="application/json", csp=None):
         body = value if isinstance(value, bytes) else json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", csp or "default-src 'self'; img-src 'self' data:; media-src blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         try:
@@ -581,7 +585,8 @@ class Handler(BaseHTTPRequestHandler):
                  "/copybook.json": ("copybook.json", "application/json"),
                  "/status.json": ("status.json", "application/json")}
         if self.path == "/replay.html":
-            return self.send_data((ROOT / "replay.html").read_bytes(), mime="text/html; charset=utf-8")
+            return self.send_data((ROOT / "replay.html").read_bytes(), mime="text/html; charset=utf-8",
+                                  csp="default-src 'none'; img-src 'self' data:; media-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
         if self.path not in files:
             return self.send_data({}, 404)
         name, mime = files[self.path]

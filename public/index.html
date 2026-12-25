@@ -26,8 +26,8 @@
 <div class="row"><h2 id="briefingTitle">Voice briefing</h2><small>by Sarvam AI</small></div>
 <div id="languages" role="group" aria-label="Briefing language"></div>
 <div class="row tools">
-<button id="detect" type="button">Auto-detect language</button>
-<button id="translate" type="button">Translate briefing</button>
+<button id="detect" type="button" disabled>Auto-detect language</button>
+<button id="translate" type="button" disabled>Translate briefing</button>
 </div>
 <div class="row player"><button id="play" disabled aria-label="Play briefing">▶</button>
 <div class="timeline"><svg id="bars" viewBox="0 0 360 48" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" min="0" max="1" step=".01" value="0" id="seek" aria-label="Seek in seconds" disabled></div>
@@ -44,20 +44,20 @@
 <div id="prompts"></div>
 <label for="question">Keep names, logs and secrets out of questions.</label>
 <div id="composer">
-<button id="record">● Record</button>
-<textarea id="question" rows="2" maxlength="500" spellcheck="false" autocomplete="off"></textarea>
-<button id="ask">Ask →</button>
+<button id="record" disabled>● Record</button>
+<textarea id="question" rows="2" maxlength="500" spellcheck="false" autocomplete="off" disabled></textarea>
+<button id="ask" disabled>Ask →</button>
 </div>
 <div id="review" hidden><audio id="previewAudio" controls></audio><button id="upload">Transcribe with Sarvam</button><button id="discard">Discard</button></div>
 <div id="notice" role="status"></div>
 <small>Record up to 15 seconds. Review locally before sending audio for transcription. Ask shares your question, the general diagnosis and one previous exchange with Sarvam. Listen sends the answer for speech.</small>
 </section>
 <section id="dictate" aria-labelledby="dictateTitle">
-<div class="row"><h2 id="dictateTitle">Dictate incident note</h2><button id="dictateRecord" type="button">● Dictate</button></div>
+<div class="row"><h2 id="dictateTitle">Dictate incident note</h2><button id="dictateRecord" type="button" disabled>● Dictate</button></div>
 <p class="hint">Records or accepts speech, transcribes it with Saaras v4, and builds a copyable GitHub incident summary next to the matched CI evidence line.</p>
 <div id="dictateReview" hidden>
 <audio id="dictatePreview" controls></audio>
-<button id="dictateSend" type="button">Transcribe incident note</button>
+<button id="dictateSend" type="button" disabled>Transcribe incident note</button>
 <button id="dictateDiscard" type="button">Discard</button>
 </div>
 <label for="note">Incident note</label>

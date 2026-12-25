@@ -14,8 +14,10 @@ const SIGNATURES = {
   disk: /No space left on device|ENOSPC/i
 };
 const LANGS = ['en','hi','mr','bn','ta','te','gu','kn','ml','pa'];
+const LINE_SPLIT = /\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const audio = $('audio'), play = $('play'), seek = $('seek');
-let lang = 'en', result, version = 0, controller, rate = 1, live = false, copy = null, replay = null, currentLog = '';
+let lang = 'en', scriptLang = 'en', result, version = 0, controller, rate = 1, live = false, copy = null, replay = null, currentLog = '';
+let dictateRecorder, dictateTimeout, dictateClip, dictateAborted = false;
 const message = text => $('message').textContent = text;
 const bars = Array.from({length:72}, (_, i) => {
   const bar = document.createElementNS('http://www.w3.org/2000/svg','rect');
@@ -27,7 +29,7 @@ const bars = Array.from({length:72}, (_, i) => {
 });
 const stamp = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function diagnoseLocal(log) {
-  const lines = log.split(/\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/);
+  const lines = log.split(LINE_SPLIT);
   for (let i = 0; i < lines.length; i++) {
     const clean = lines[i].replace(/\x1b\[[0-9;]*m/g, '');
     for (const [kind, pattern] of Object.entries(SIGNATURES)) {
@@ -79,6 +81,7 @@ function reset() {
   update();
   icon();
   play.disabled = !result;
+  scriptLang = lang;
   $('script').lang = lang;
   $('script').textContent = result?.scripts[lang] || '';
   applyUi();
@@ -100,7 +103,7 @@ window.addEventListener('resize',revealMatch);
 function renderLog(log, data) {
   result = data;
   currentLog = log;
-  $('log').replaceChildren(...log.split(/\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/).map((line,i)=>{
+  $('log').replaceChildren(...log.split(LINE_SPLIT).map((line,i)=>{
     const row = document.createElement('div');
     row.dataset.line = i+1;
     row.textContent = line.replace(/\x1b\[[0-9;]*m/g,'');
@@ -244,7 +247,9 @@ function controls(working=false) {
   question.disabled = !canAsk || working || recording;
   $('detect').disabled = !live || working || !question.value.trim();
   $('translate').disabled = !live || working || !result;
-  $('dictateRecord').disabled = !live || working || dictateRecorder?.state==='recording' || !!dictateClip || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+  const dictating = dictateRecorder?.state==='recording';
+  $('dictateRecord').textContent = dictating ? '■ Stop' : '● Dictate';
+  $('dictateRecord').disabled = !live || (!dictating && (working || !!dictateClip || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder));
   $('dictateSend').disabled = !live || working || !dictateClip;
   for (const el of document.querySelectorAll('#review button,#prompts button,.listen'))
     el.disabled = working || recording || !!clip && !$('review').contains(el);
@@ -257,6 +262,7 @@ function clearChat() {
   if (recorder?.state==='recording') recorder.stop();
   recorder?.stream.getTracks().forEach(t=>t.stop());
   recorder = null;
+  abortDictate();
   previous = null;
   question.value = '';
   question.lang = lang;
@@ -398,21 +404,28 @@ $('upload').onclick=()=>task('Transcribing…',async signal=>{
 $('detect').onclick=()=>task('Detecting language…',async signal=>{
   const data=await (await send('/api/detect-language',{text:question.value.trim()},signal)).json();
   if(signal.aborted)return;
-  if (data.lang) setLang(data.lang);
+  if (data.lang) {
+    const kept = question.value;
+    setLang(data.lang);
+    question.value = kept;
+    controls();
+  }
   note(data.lang ? 'Detected '+copy.languages[data.lang]+' · '+data.language_code : 'Detected '+(data.language_code||'unknown language')+'. Choose a supported briefing language.');
 });
 $('translate').onclick=()=>task('Translating briefing…',async signal=>{
-  const source = lang;
-  const target = lang === 'en' ? 'hi' : 'en';
+  const source = scriptLang || lang;
+  const target = source === lang ? (lang === 'en' ? 'hi' : 'en') : lang;
   const data=await (await send('/api/translate',{text:$('script').textContent,source,target,model:'mayura:v1'},signal)).json();
   if(signal.aborted)return;
   $('script').textContent = data.translated_text;
   $('script').lang = target;
+  scriptLang = target;
   note('Translated with mayura:v1. Technical identifiers stay in Latin script.');
 });
 function buildNote() {
   if (!result) return;
-  const evidence = result.line ? currentLog.split(/\r\n|[\r\n]/)[result.line-1].replace(/\x1b\[[0-9;]*m/g,'') : 'No recognized signature.';
+  const lines = currentLog.split(LINE_SPLIT);
+  const evidence = result.line ? (lines[result.line-1] || '').replace(/\x1b\[[0-9;]*m/g,'') : 'No recognized signature.';
   $('note').value = [
     '## CI incident',
     '',
@@ -432,7 +445,6 @@ $('copyNote').onclick=async()=>{
     $('dictateNotice').textContent = 'Select and copy the incident note.';
   }
 };
-let dictateRecorder, dictateTimeout, dictateClip;
 function discardDictate() {
   $('dictatePreview').pause();
   if ($('dictatePreview').src) URL.revokeObjectURL($('dictatePreview').src);
@@ -440,6 +452,14 @@ function discardDictate() {
   $('dictatePreview').load();
   dictateClip = null;
   $('dictateReview').hidden = true;
+}
+function abortDictate() {
+  dictateAborted = true;
+  clearTimeout(dictateTimeout);
+  if (dictateRecorder?.state==='recording') dictateRecorder.stop();
+  dictateRecorder?.stream.getTracks().forEach(t=>t.stop());
+  dictateRecorder = null;
+  discardDictate();
 }
 $('dictateDiscard').onclick=()=>{discardDictate();controls();$('dictateNotice').textContent='Dictation discarded.';};
 $('dictateRecord').onclick=async()=>{
@@ -456,6 +476,12 @@ $('dictateRecord').onclick=async()=>{
     rec.onstop=()=>{
       stream.getTracks().forEach(t=>t.stop());
       clearTimeout(dictateTimeout);
+      if (dictateAborted) {
+        dictateAborted = false;
+        discardDictate();
+        controls();
+        return;
+      }
       const blob=new Blob(chunks,{type:rec.mimeType});
       if(!blob.size || blob.size>2000000){
         $('dictateNotice').textContent='Try a shorter recording.';
@@ -469,9 +495,11 @@ $('dictateRecord').onclick=async()=>{
       controls();
     };
     rec.start();
+    dictateAborted = false;
     $('dictateRecord').textContent='■ Stop';
     $('dictateNotice').textContent='Recording incident note · stops after 15 seconds';
     dictateTimeout=setTimeout(()=>{if(rec.state==='recording')rec.stop();},15000);
+    controls();
   }catch{
     stream?.getTracks().forEach(t=>t.stop());
     controls();
@@ -542,17 +570,21 @@ function extractJsonLog(text) {
   throw Error('invalid');
 }
 async function loadReplay() {
-  try {
-    const path = location.pathname.includes('/public/') ? '../replay.html' : 'replay.html';
-    const html = await (await fetch(path)).text();
-    const marker = 'const data = ';
-    const start = html.indexOf(marker);
-    if (start < 0) return;
-    const from = start + marker.length;
-    const end = html.indexOf(';\n', from);
-    replay = JSON.parse(html.slice(from, end));
-  } catch {
-    replay = null;
+  for (const path of ['replay.html', '../replay.html']) {
+    try {
+      const response = await fetch(path);
+      if (!response.ok) continue;
+      const html = await response.text();
+      const marker = 'const data = ';
+      const start = html.indexOf(marker);
+      if (start < 0) continue;
+      const from = start + marker.length;
+      const end = html.indexOf(';\n', from);
+      replay = JSON.parse(html.slice(from, end));
+      return;
+    } catch {
+      replay = null;
+    }
   }
 }
 async function boot() {

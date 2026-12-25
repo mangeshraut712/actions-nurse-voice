@@ -41,6 +41,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotIn("httpx", payload["input"])
         self.assertIn("httpx", data["translated_text"])
         self.assertEqual(data["model"], "mayura:v1")
+        self.assertIn("couldn't", payload["input"])
+        self.assertIn("module", payload["input"])
 
     def test_translate_accepts_sarvam_translate_model(self):
         self.request.return_value = {"translated_text": "नमस्ते", "source_language_code": "en-IN"}
@@ -98,6 +100,24 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("httpx", data["note"])
         self.assertIn("Line 2", data["note"])
         self.assertIn("httpx", data["english"])
+
+    def test_dictate_keeps_saaras_result_when_legacy_translate_fails(self):
+        self.request.side_effect = [
+            {"transcript": "httpx मॉड्यूल नहीं मिला", "language_code": "hi-IN"},
+            {"transcript": "The httpx module was not found", "language_code": "hi-IN"},
+            server.VoiceError("service"),
+        ]
+        data = server.dispatch("/api/dictate", {"audio": AUDIO, "lang": "hi", "log": LOG})
+        self.assertEqual(data["english"], "The httpx module was not found")
+        self.assertIsNone(data["legacy_english"])
+        self.assertIn("httpx", data["note"])
+
+    def test_apostrophes_are_not_treated_as_technical_tokens(self):
+        from copybook import SCRIPTS
+        masked, held = server.protect_tokens(SCRIPTS["python"]["en"])
+        self.assertIn("couldn't", masked)
+        self.assertIn("project's", masked)
+        self.assertEqual(held, ["httpx", "httpx"])
 
     def test_analyze_text_log_locally(self):
         data = server.dispatch("/api/analyze-document", {
@@ -204,8 +224,14 @@ class StaticFallbackTests(unittest.TestCase):
         self.assertNotIn("/api/status", app)
         self.assertIn("Static demo", app)
         self.assertIn("copybook.json", app)
+        self.assertIn("LINE_SPLIT", app)
+        self.assertIn("scriptLang", app)
+        self.assertIn("abortDictate", app)
         self.assertIn("Dictate incident note", html)
         self.assertIn("Auto-detect language", html)
+        self.assertIn('id="detect" type="button" disabled', html)
+        self.assertIn('id="dictateRecord" type="button" disabled', html)
+        self.assertTrue(Path("public/replay.html").is_file())
         for code in LANGUAGES:
             self.assertIn(code, app)
         self.assertNotIn("api.sarvam.ai", app)
