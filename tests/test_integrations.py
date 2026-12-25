@@ -227,6 +227,8 @@ class StaticFallbackTests(unittest.TestCase):
         self.assertIn("LINE_SPLIT", app)
         self.assertIn("scriptLang", app)
         self.assertIn("abortDictate", app)
+        self.assertIn("dictateSession", app)
+        self.assertNotIn("dictateAborted = false;\n    $('dictateRecord')", app)
         self.assertIn("Dictate incident note", html)
         self.assertIn("Auto-detect language", html)
         self.assertIn('id="detect" type="button" disabled', html)

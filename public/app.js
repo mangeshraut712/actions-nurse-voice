@@ -17,7 +17,7 @@ const LANGS = ['en','hi','mr','bn','ta','te','gu','kn','ml','pa'];
 const LINE_SPLIT = /\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const audio = $('audio'), play = $('play'), seek = $('seek');
 let lang = 'en', scriptLang = 'en', result, version = 0, controller, rate = 1, live = false, copy = null, replay = null, currentLog = '';
-let dictateRecorder, dictateTimeout, dictateClip, dictateAborted = false;
+let dictateRecorder, dictateTimeout, dictateClip, dictateAborted = false, dictateSession = 0;
 const message = text => $('message').textContent = text;
 const bars = Array.from({length:72}, (_, i) => {
   const bar = document.createElementNS('http://www.w3.org/2000/svg','rect');
@@ -454,6 +454,7 @@ function discardDictate() {
   $('dictateReview').hidden = true;
 }
 function abortDictate() {
+  dictateSession++;
   dictateAborted = true;
   clearTimeout(dictateTimeout);
   if (dictateRecorder?.state==='recording') dictateRecorder.stop();
@@ -464,12 +465,19 @@ function abortDictate() {
 $('dictateDiscard').onclick=()=>{discardDictate();controls();$('dictateNotice').textContent='Dictation discarded.';};
 $('dictateRecord').onclick=async()=>{
   if(dictateRecorder?.state==='recording'){dictateRecorder.stop();return;}
+  const session = ++dictateSession;
+  dictateAborted = false;
   pauseAll();
   controls(true);
   $('dictateNotice').textContent='Waiting for microphone permission…';
   let stream;
   try{
     stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    if (dictateAborted || session !== dictateSession) {
+      stream.getTracks().forEach(t=>t.stop());
+      controls();
+      return;
+    }
     const chunks=[];
     const rec=dictateRecorder=new MediaRecorder(stream,{audioBitsPerSecond:64000});
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
@@ -495,7 +503,6 @@ $('dictateRecord').onclick=async()=>{
       controls();
     };
     rec.start();
-    dictateAborted = false;
     $('dictateRecord').textContent='■ Stop';
     $('dictateNotice').textContent='Recording incident note · stops after 15 seconds';
     dictateTimeout=setTimeout(()=>{if(rec.state==='recording')rec.stop();},15000);
