@@ -108,7 +108,8 @@ class CoworkWorkspaceTests(unittest.TestCase):
         def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
             if path == "v2/chat/completions":
                 payload = json.loads(body)
-                self.assertEqual(payload["model"], "sarvam-105b")
+                self.assertEqual(payload["model"], "sarvam-105b-conversations")
+                self.assertNotIn("reasoning_effort", payload)
                 self.assertNotIn(LOG, payload["messages"][0]["content"])
                 return {"choices": [{"message": {"content": json.dumps({
                     "handoff_summary": "Python could not import httpx. Compare the installer and the test interpreter.",
@@ -165,6 +166,51 @@ class CoworkWorkspaceTests(unittest.TestCase):
         self.assertEqual(data["mode"], "offline")
         self.assertEqual(data["handoff_summary"], SCRIPTS["python"]["hi"])
         self.assertIn("httpx", data["markdown"])
+        self.assertIn("offline handoff", data["notice"])
+
+    def test_cowork_incident_conversations_model_and_empty_content(self):
+        seen = {}
+
+        def fake_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            if path == "v2/chat/completions":
+                payload = json.loads(body)
+                seen["payload"] = payload
+                return {"choices": [{"message": {"content": seen.get("content")}}]}
+            raise AssertionError(path)
+
+        seen["content"] = json.dumps({
+            "handoff_summary": "Python could not import httpx. Compare the installer.",
+            "escalation_notes": "Escalate to Asha if httpx is still missing.",
+        })
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=fake_request):
+            live = server.cowork_incident(LOG, "en", "Asha", "high", ["Ravi"])
+        self.assertEqual(seen["payload"]["model"], "sarvam-105b-conversations")
+        self.assertNotIn("reasoning_effort", seen["payload"])
+        self.assertEqual(seen["payload"]["max_tokens"], 700)
+        self.assertEqual(seen["payload"]["temperature"], 0.2)
+        self.assertEqual(live["mode"], "live")
+        self.assertIn("httpx", live["handoff_summary"])
+
+        for empty in (None, ""):
+            with self.subTest(content=empty):
+                seen["content"] = empty
+                with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=fake_request):
+                    data = server.cowork_incident(LOG, "en", "Asha", "high", ["Ravi"])
+                self.assertEqual(seen["payload"]["model"], "sarvam-105b-conversations")
+                self.assertNotIn("reasoning_effort", seen["payload"])
+                self.assertEqual(data["mode"], "offline")
+                self.assertEqual(data["handoff_summary"], SCRIPTS["python"]["en"])
+                self.assertIn("offline handoff", data["notice"])
+
+        def malformed_request(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            if path == "v2/chat/completions":
+                return {"choices": [{"message": None}]}
+            raise AssertionError(path)
+
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=malformed_request):
+            data = server.cowork_incident(LOG, "en", "Asha", "high", ["Ravi"])
+        self.assertEqual(data["mode"], "offline")
+        self.assertEqual(data["handoff_summary"], SCRIPTS["python"]["en"])
         self.assertIn("offline handoff", data["notice"])
 
     def test_status_lists_eleven_products_including_cowork(self):

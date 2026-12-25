@@ -1108,15 +1108,15 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             f"Category: {workspace['category']}. Evidence: {redact_cowork_evidence(workspace['evidence_line'])}."
         )
         body = json.dumps(dict(
-            model="sarvam-105b",
+            model="sarvam-105b-conversations",
             messages=[{"role": "system", "content": prompt},
                       {"role": "user", "content": SCRIPTS[workspace["kind"]]["en"]}],
             max_tokens=700,
             temperature=0.2,
-            reasoning_effort="low",
         )).encode()
         obj = request_json("v2/chat/completions", body, "application/json")
-        raw = obj["choices"][0]["message"]["content"]
+        message = obj["choices"][0]["message"]
+        raw = (message.get("content") or "") if isinstance(message, dict) else ""
         parsed = parse_cowork_json(raw)
         if not parsed:
             raise VoiceError("answer")
@@ -1149,7 +1149,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             + " for the team handoff."
         )
         return refresh_cowork_markdown(workspace)
-    except (VoiceError, TypeError, KeyError, IndexError, ValueError):
+    except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
         workspace["mode"] = "offline"
         workspace["privacy"] = "local"
         workspace["notice"] = (
