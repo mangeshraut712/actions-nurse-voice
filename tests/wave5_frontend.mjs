@@ -36,6 +36,7 @@ assert(app.includes('ensureDemoAudio'), 'demo must resume AudioContext before pl
 assert(app.includes('await demoCtx.resume()') || app.includes('await demoCtx.resume'), 'AudioContext resume must be awaited');
 assert(app.includes("demoCtx.state !== 'running'"), 'AudioContext must resume from interrupted as well as suspended');
 assert(app.includes('seedPagerAnalysis'), 'failed pager analysis must seed the local pager diagnosis');
+assert(app.includes('beforePager + 1'), 'pager fallback must not cancel a newer analysis');
 assert(app.includes("$('log').hidden = false"), 'pager demo must keep the rendered log visible');
 assert(app.includes('const playing = player.play()'), 'manual demo play must start inside the click gesture');
 assert(app.includes("$('demoAudio')?.pause()"), 'pauseAll must stop demo readback');

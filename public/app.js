@@ -1354,9 +1354,16 @@ async function runPagerDemo() {
     pulseProduct('saaras');
     pulseProduct('dictate');
     notice('Listen · Saaras and Dictate standing by for the pager clip.');
+    const beforePager = version;
     await analyze(PAGER_LOG);
     if (signal.aborted) return;
-    if (!result) seedPagerAnalysis();
+    if (!(result && currentLog === PAGER_LOG)) {
+      if (!result && version === beforePager + 1) seedPagerAnalysis();
+      else {
+        notice('Demo stopped because another log analysis started.');
+        return;
+      }
+    }
     let diagnosis = result;
     if (live) {
       try {
