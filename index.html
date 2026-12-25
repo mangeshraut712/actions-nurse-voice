@@ -5,7 +5,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="public/style.css"><script defer src="public/app.js"></script>
 </head><body>
-<header><b><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#143e36"/><path d="M5 19h6l4-11 5 20 4-13 2 4h5" fill="none" stroke="#caff90" stroke-linejoin="round" stroke-width="2.5"/></svg>Actions Nurse <em>Voice</em></b><small id="status">Checking setup…</small></header>
+<header><b><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#143e36"/><path d="M5 19h6l4-11 5 20 4-13 2 4h5" fill="none" stroke="#caff90" stroke-linejoin="round" stroke-width="2.5"/></svg>Actions Nurse <em>Voice</em></b><span class="status-cluster"><small id="modeBadge" class="badge">Checking mode…</small><small id="status">Checking setup…</small></span></header>
 <main>
 <h1>Hear why your build failed<span>.</span></h1>
 <p id="lede">Choose a sample or paste a CI log. Hear the first match, then ask a follow-up in any of 10 Indian languages.</p>
@@ -13,6 +13,13 @@
 <section class="input">
 <div class="row"><h2 id="buildLogTitle">Build log</h2><button id="edit">Paste log</button></div>
 <label for="sample" id="sampleLabel">Sample failure</label>
+<div id="sampleChips" class="chips" role="group" aria-label="One-click sample CI logs">
+<button type="button" data-sample="python">Python</button>
+<button type="button" data-sample="typescript">TypeScript</button>
+<button type="button" data-sample="npm">npm</button>
+<button type="button" data-sample="disk">Disk full</button>
+<button type="button" data-sample="unknown">Unknown</button>
+</div>
 <select id="sample"><option value="python">Python · Missing module</option><option value="typescript">TypeScript · Missing export</option><option value="npm">npm · Lockfile mismatch</option><option value="disk">Runner · Disk full</option><option value="unknown">Unknown failure</option></select>
 <div id="log" tabindex="0" aria-label="Log excerpt"></div>
 <div hidden id="custom"><label for="raw">Remove secrets and private details first.</label>
@@ -24,7 +31,7 @@
 </section>
 <section class="output">
 <div class="row"><h2 id="briefingTitle">Voice briefing</h2><small>by Sarvam AI</small></div>
-<div id="languages" role="group" aria-label="Briefing language"></div>
+<div id="languages" role="group" aria-label="10-language briefing switcher"></div>
 <div class="row tools">
 <button id="detect" type="button" disabled>Auto-detect language</button>
 <button id="translate" type="button" disabled>Translate briefing</button>

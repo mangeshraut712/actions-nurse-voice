@@ -10,13 +10,5 @@
     { "source": "/indic.json", "destination": "/public/indic.json" },
     { "source": "/status.json", "destination": "/public/status.json" },
     { "source": "/replay.html", "destination": "/public/replay.html" }
-  ],
-  "functions": {
-    "api/index.py": {
-      "includeFiles": "{server.py,copybook.py,rules.py,indic.py,triage.py,evals/**,api/gateway.py}"
-    },
-    "api/[...slug].py": {
-      "includeFiles": "{server.py,copybook.py,rules.py,indic.py,triage.py,evals/**,api/gateway.py,api/index.py}"
-    }
-  }
+  ]
 }

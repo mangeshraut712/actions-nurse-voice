@@ -1,6 +1,13 @@
 *{box-sizing:border-box}
 body{margin:0 auto;width:min(1100px,92%);background:#f6f7f1;color:#15372f;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-header,.row,header b,footer,#languages{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header,.row,header b,footer,#languages,.status-cluster{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.status-cluster{justify-content:flex-end;flex-wrap:wrap}
+.badge{border-radius:999px;padding:4px 10px;background:#e7efe8;color:#1d4a3c;font-weight:650}
+.badge.live{background:#d9f5c8;color:#184d2d}
+.badge.offline{background:#efe6d6;color:#6a4a16}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+.chips button{padding:7px 12px;border-radius:999px;background:#f1f7e9}
+.chips button[aria-pressed=true]{background:#183f34;color:#fff}
 header{padding:24px 0;border-bottom:1px solid #dae1d7}
 header b{letter-spacing:-.6px;font-size:21px;gap:8px}em{font-style:normal;color:#437a61;font-weight:500}
 #status:before{content:"";display:inline-block;width:8px;height:8px;background:#759286;border-radius:50%;margin-right:7px}

@@ -138,16 +138,32 @@ async function analyze(log) {
 function sample() {
   $('sample').hidden = false;
   document.querySelector('label[for=sample]').hidden = false;
+  if ($('sampleChips')) $('sampleChips').hidden = false;
+  markSampleChip($('sample').value);
   $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
   $('raw').value = '';
   analyze(samples[$('sample').value].join('\n'));
 }
 $('sample').onchange = sample;
+function markSampleChip(kind) {
+  for (const button of $('sampleChips')?.children || [])
+    button.setAttribute('aria-pressed', String(button.dataset.sample === kind));
+}
+if ($('sampleChips')) {
+  $('sampleChips').onclick = event => {
+    const button = event.target.closest('button[data-sample]');
+    if (!button) return;
+    $('sample').value = button.dataset.sample;
+    markSampleChip(button.dataset.sample);
+    sample();
+  };
+}
 $('edit').onclick = ()=>{
   if ($('sample').hidden) return sample();
   result = null;
   reset();
   $('sample').hidden = $('log').hidden = document.querySelector('label[for=sample]').hidden = true;
+  if ($('sampleChips')) $('sampleChips').hidden = true;
   $('log').replaceChildren();
   $('edit').textContent = copy?.ui[lang].samples || 'Samples';
   $('custom').hidden = false;
@@ -618,6 +634,11 @@ async function boot() {
     if (!status) status = await loadJson(['/status.json', 'status.json', 'public/status.json']);
     const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     live = !!status.live && (!!status.keyed || localDocker);
+    if ($('modeBadge')) {
+      $('modeBadge').textContent = live ? (status.keyed ? 'Live Sarvam' : 'Live local server') : 'Offline replay';
+      $('modeBadge').classList.toggle('live', live);
+      $('modeBadge').classList.toggle('offline', !live);
+    }
     if (live) {
       $('status').textContent = status.configured ? 'Voice configured' : (status.keyed ? 'Chat configured' : 'Voice setup needed');
       $('status').classList.toggle('active', !!(status.configured || status.keyed));
@@ -628,6 +649,11 @@ async function boot() {
   if (!live) {
     $('status').textContent = 'Static demo · no API key';
     $('status').classList.add('active');
+    if ($('modeBadge')) {
+      $('modeBadge').textContent = 'Offline replay';
+      $('modeBadge').classList.add('offline');
+      $('modeBadge').classList.remove('live');
+    }
     await loadReplay();
   }
   sample();
@@ -706,7 +732,7 @@ function localLatinToIndic(text, lang) {
   if (!table || lang === 'en') return text;
   const reverse = (map) => {
     const out = {};
-    for (const [glyph, latin] of Object.entries(map)) if (!(latin in out)) out[latin] = glyph;
+    for (const [glyph, latin] of Object.entries(map)) if (latin && !(latin in out)) out[latin] = glyph;
     return out;
   };
   const consonants = reverse(table.consonants);

@@ -18,7 +18,8 @@ from pathlib import Path
 
 from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, UI, public_copy
 from evals.run_eval import build_report
-from indic import local_transliterate, protect_tokens as indic_protect, restore_tokens as indic_restore
+from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
+                   restore_tokens as indic_restore, split_identifiers)
 from rules import diagnose
 from triage import (CHECKS, PERSONAS, content_brief, local_document_translation,
                     prism_plan, voice_agent_reply)
@@ -46,6 +47,14 @@ DOC_TERMINAL = {"completed", "partially_completed", "failed", "rejected"}
 
 class VoiceError(Exception):
     pass
+
+
+def request_error_message(exc):
+    if isinstance(exc, ValueError):
+        text = str(exc).strip()
+        if text and text not in {"invalid", "True", "False"}:
+            return text
+    return "invalid request"
 
 
 def api_key():
@@ -342,7 +351,15 @@ def lang_code(value, allow_auto=False):
         return LANGUAGE_CODES[value]
     if value in CODE_TO_LANG:
         return value
-    raise ValueError
+    raise ValueError("lang must be a supported code such as hi or hi-IN")
+
+
+def short_lang(value):
+    if value in LANGUAGES:
+        return value
+    if value in CODE_TO_LANG:
+        return CODE_TO_LANG[value]
+    raise ValueError("lang must be a supported code such as hi or hi-IN")
 
 
 def detect_language(text):
@@ -366,16 +383,22 @@ def translate_text(text, source, target, model="mayura:v1"):
     if source_code == target_code:
         return {"translated_text": text.strip(), "source_language_code": source_code,
                 "target_language_code": target_code, "model": model}
-    masked, held = protect_tokens(text.strip())
-    payload = {"input": masked, "source_language_code": source_code,
-               "target_language_code": target_code, "model": model,
-               "mode": "formal", "numerals_format": "international"}
-    obj = request_json("translate", json.dumps(payload).encode(), "application/json")
-    translated = obj.get("translated_text") if isinstance(obj, dict) else None
-    if not isinstance(translated, str) or not translated.strip():
-        raise VoiceError("translate")
-    restored = restore_tokens(translated, held)
-    return {"translated_text": restored, "source_language_code": obj.get("source_language_code", source_code),
+
+    def convert_core(core, source_seen):
+        payload = {"input": core, "source_language_code": source_code,
+                   "target_language_code": target_code, "model": model,
+                   "mode": "formal", "numerals_format": "international"}
+        obj = request_json("translate", json.dumps(payload).encode(), "application/json")
+        translated = obj.get("translated_text") if isinstance(obj, dict) else None
+        if not isinstance(translated, str) or not translated.strip():
+            raise VoiceError("translate")
+        if placeholder_leaked(translated):
+            raise VoiceError("translate")
+        seen = obj.get("source_language_code", source_seen or source_code)
+        return translated.strip(), seen
+
+    restored, held, source_seen = _convert_prose_segments(text.strip(), convert_core, error="translate")
+    return {"translated_text": restored, "source_language_code": source_seen or source_code,
             "target_language_code": target_code, "model": model, "preserved": held}
 
 
@@ -577,16 +600,65 @@ def analyze_document(filename, content, encoding, lang, log):
 
 
 def diagnosis_payload(log):
-    if not isinstance(log, str) or not log.strip() or len(log) > 12000:
-        raise ValueError
+    if not isinstance(log, str) or not log.strip():
+        raise ValueError("provide a non-empty log or text field")
+    if len(log) > 12000:
+        raise ValueError("log must be at most 12000 characters")
     kind, line = diagnose(log)
     return {"kind": kind, "line": line, "scripts": SCRIPTS[kind],
             "prompts": PROMPTS, "ui": UI, "languages": LANGUAGES}
 
 
+def diagnose_request(data):
+    log = data.get("log")
+    if not isinstance(log, str) or not log.strip():
+        text = data.get("text")
+        if isinstance(text, str) and text.strip():
+            log = text
+        else:
+            raise ValueError("provide a non-empty log or text field")
+    payload = diagnosis_payload(log)
+    if "lang" in data and data["lang"] not in (None, ""):
+        payload["lang"] = short_lang(data["lang"])
+        payload["language_code"] = LANGUAGE_CODES[payload["lang"]]
+        payload["script"] = SCRIPTS[payload["kind"]][payload["lang"]]
+    if "mode" in data and data["mode"] not in (None, ""):
+        if not isinstance(data["mode"], str) or len(data["mode"]) > 40:
+            raise ValueError("mode must be a short string")
+        payload["requested_mode"] = data["mode"]
+    if "voice" in data and data["voice"] not in (None, ""):
+        if not isinstance(data["voice"], str) or len(data["voice"]) > 80:
+            raise ValueError("voice must be a short string")
+        payload["voice"] = data["voice"]
+    return payload
+
+
+def _convert_prose_segments(text, convert_core, error="transliterate"):
+    parts, held = split_identifiers(text)
+    converted_parts = []
+    source_seen = None
+    for kind, chunk in parts:
+        if kind == "id" or not chunk.strip():
+            converted_parts.append(chunk)
+            continue
+        lead = chunk[:len(chunk) - len(chunk.lstrip())]
+        trail = chunk[len(chunk.rstrip()):]
+        converted, source_seen = convert_core(chunk.strip(), source_seen)
+        converted_parts.append(lead + converted + trail)
+    restored = "".join(converted_parts)
+    if placeholder_leaked(restored):
+        raise VoiceError(error)
+    missing = [token for token in held if token not in restored]
+    if missing:
+        restored = indic_restore(restored, held)
+    if placeholder_leaked(restored) or any(token not in restored for token in held):
+        raise VoiceError(error)
+    return restored, held, source_seen
+
+
 def transliterate_text(text, source, target):
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
-        raise ValueError
+        raise ValueError("text must be a non-empty string of at most 1000 characters")
     source_code = lang_code(source)
     target_code = lang_code(target)
     source_lang = CODE_TO_LANG[source_code]
@@ -594,15 +666,21 @@ def transliterate_text(text, source, target):
     if not keyed():
         return local_transliterate(text, source_lang, target_lang)
     try:
-        masked, held = indic_protect(text.strip())
-        payload = {"input": masked, "source_language_code": source_code,
-                   "target_language_code": target_code, "numerals_format": "international"}
-        obj = request_json("transliterate", json.dumps(payload).encode(), "application/json")
-        converted = obj.get("transliterated_text") if isinstance(obj, dict) else None
-        if not isinstance(converted, str) or not converted.strip():
-            raise VoiceError("transliterate")
-        return {"transliterated_text": indic_restore(converted, held),
-                "source_language_code": obj.get("source_language_code", source_code),
+        def convert_core(core, source_seen):
+            payload = {"input": core, "source_language_code": source_code,
+                       "target_language_code": target_code, "numerals_format": "international"}
+            obj = request_json("transliterate", json.dumps(payload).encode(), "application/json")
+            converted = obj.get("transliterated_text") if isinstance(obj, dict) else None
+            if not isinstance(converted, str) or not converted.strip():
+                raise VoiceError("transliterate")
+            if placeholder_leaked(converted):
+                raise VoiceError("transliterate")
+            seen = obj.get("source_language_code", source_seen or source_code)
+            return converted.strip(), seen
+
+        restored, held, source_seen = _convert_prose_segments(text.strip(), convert_core)
+        return {"transliterated_text": restored,
+                "source_language_code": source_seen or source_code,
                 "target_language_code": target_code, "mode": "sarvam", "preserved": held}
     except VoiceError:
         fallback = local_transliterate(text, source_lang, target_lang)
@@ -919,8 +997,11 @@ def dispatch(route, data):
     if route == "/listen" and set(data) == {"turn"}:
         _, lang, _, answer = lookup(data["turn"])
         return speak_text(answer, lang, *settings())
-    if route == "/diagnose" and set(data) == {"log"}:
-        return diagnosis_payload(data["log"])
+    if route == "/diagnose":
+        allowed = {"log", "text", "lang", "mode", "voice"}
+        if set(data) - allowed:
+            raise ValueError("diagnose accepts log or text, plus optional lang, mode and voice")
+        return diagnose_request(data)
     if route == "/speak" and set(data) == {"kind", "lang"}:
         kind, lang = data["kind"], data["lang"]
         if kind not in SCRIPTS or lang not in SCRIPTS[kind]:
@@ -1005,11 +1086,17 @@ class Handler(BaseHTTPRequestHandler):
             route = canonical_route(self.path)
             limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document",
                                          "/translate-document", "/voice-agent/turn") else 65536
-            if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
-                raise ValueError
+            if size <= 0:
+                return self.send_data({"error": "request body is required"}, 400)
+            if size > limit:
+                return self.send_data({"error": "request body exceeds the allowed size"}, 400)
+            if self.headers.get_content_type() != "application/json":
+                return self.send_data({"error": "Content-Type must be application/json"}, 400)
             result = dispatch(self.path, json.loads(self.rfile.read(size)))
-        except (ValueError, TypeError, RecursionError, json.JSONDecodeError):
-            return self.send_data({"error": "invalid"}, 400)
+        except json.JSONDecodeError:
+            return self.send_data({"error": "request body must be valid JSON"}, 400)
+        except (ValueError, TypeError, RecursionError) as exc:
+            return self.send_data({"error": request_error_message(exc)}, 400)
         except VoiceError as exc:
             return self.send_data({"error": str(exc)}, 503)
         self.send_data(result, mime="audio/wav" if isinstance(result, bytes) else "application/json")

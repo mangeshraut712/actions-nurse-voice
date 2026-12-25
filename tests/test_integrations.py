@@ -22,7 +22,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_translate_mayura_payload_and_token_restore(self):
         self.request.return_value = {
-            "translated_text": "பைதான் TKN0TKN தொகுதியைக் கண்டுபிடிக்கவில்லை.",
+            "translated_text": "பைதான் தொகுதியைக் கண்டுபிடிக்கவில்லை.",
             "source_language_code": "en-IN",
         }
         data = server.dispatch("/api/translate", {
@@ -30,19 +30,20 @@ class IntegrationTests(unittest.TestCase):
             "source": "en",
             "target": "ta",
         })
-        path, body, mime = self.request.call_args.args
-        payload = json.loads(body)
-        self.assertEqual(path, "translate")
-        self.assertEqual(mime, "application/json")
-        self.assertEqual(payload["model"], "mayura:v1")
-        self.assertEqual(payload["source_language_code"], "en-IN")
-        self.assertEqual(payload["target_language_code"], "ta-IN")
-        self.assertIn("TKN0TKN", payload["input"])
-        self.assertNotIn("httpx", payload["input"])
+        payloads = [json.loads(call.args[1]) for call in self.request.call_args_list]
+        self.assertTrue(payloads)
+        self.assertEqual(self.request.call_args.args[0], "translate")
+        self.assertEqual(self.request.call_args.args[2], "application/json")
+        self.assertTrue(all(item["model"] == "mayura:v1" for item in payloads))
+        self.assertTrue(all(item["source_language_code"] == "en-IN" for item in payloads))
+        self.assertTrue(all(item["target_language_code"] == "ta-IN" for item in payloads))
+        joined = " ".join(item["input"] for item in payloads)
+        self.assertNotIn("TKN", joined)
+        self.assertNotIn("httpx", joined)
         self.assertIn("httpx", data["translated_text"])
         self.assertEqual(data["model"], "mayura:v1")
-        self.assertIn("couldn't", payload["input"])
-        self.assertIn("module", payload["input"])
+        self.assertIn("couldn't", joined)
+        self.assertIn("module", joined)
 
     def test_translate_accepts_sarvam_translate_model(self):
         self.request.return_value = {"translated_text": "नमस्ते", "source_language_code": "en-IN"}
