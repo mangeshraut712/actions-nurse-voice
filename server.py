@@ -21,7 +21,7 @@ from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers, split_translate_tokens)
 from rules import clean_log_line, diagnose
-from triage import (CHECKS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
+from triage import (CHECKS, COMMANDS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
@@ -423,7 +423,7 @@ def _translate_mayura_input(text, source_code, target_code, model, timeout=45):
     if not isinstance(translated, str) or not translated.strip():
         raise VoiceError("translate")
     if placeholder_leaked(translated):
-        raise VoiceError("translate")
+        raise VoiceError("placeholder")
     source_seen = obj.get("source_language_code") if isinstance(obj, dict) else None
     return translated.strip(), source_seen
 
@@ -460,6 +460,8 @@ def translate_text(text, source, target, model="mayura:v1",
         restored = cleaned
     else:
         converted_parts = []
+        translated_segments = 0
+        failed_segments = 0
         for kind, chunk in parts:
             if kind == "id" or not _needs_conversion(chunk):
                 converted_parts.append(chunk)
@@ -469,13 +471,28 @@ def translate_text(text, source, target, model="mayura:v1",
                 raise VoiceError("translate")
             lead = chunk[:len(chunk) - len(chunk.lstrip())]
             trail = chunk[len(chunk.rstrip()):]
-            translated, seen = _translate_mayura_input(
-                chunk.strip(), source_code, target_code, model,
-                timeout=min(per_segment, remaining),
-            )
+            try:
+                translated, seen = _translate_mayura_input(
+                    chunk.strip(), source_code, target_code, model,
+                    timeout=min(per_segment, remaining),
+                )
+            except VoiceError as exc:
+                if str(exc) == "placeholder" or placeholder_leaked(chunk):
+                    raise VoiceError("translate") from None
+                # Only allowlisted connector words beside protected tokens may stay
+                # in Latin. A failed standalone word or full sentence must still
+                # fail the translation instead of leaking English prose.
+                if not _short_glue_segment(chunk, alongside_tokens=bool(held)):
+                    raise VoiceError("translate") from None
+                failed_segments += 1
+                converted_parts.append(chunk)
+                continue
+            translated_segments += 1
             if source_seen is None and isinstance(seen, str) and seen.strip() and seen != "auto":
                 source_seen = seen
             converted_parts.append(lead + translated + trail)
+        if translated_segments == 0 and failed_segments:
+            raise VoiceError("translate")
         restored = "".join(converted_parts)
         restored = _ensure_held_tokens(restored, held)
     restored = re.sub(r"\s+", " ", restored).strip()
@@ -750,6 +767,19 @@ COWORK_TOTAL_TIMEOUT = TRANSLATE_TOTAL_TIMEOUT
 
 def _needs_conversion(chunk):
     return any(char.isalpha() for char in chunk)
+
+
+GLUE_WORDS = frozenset({
+    "for", "in", "of", "to", "on", "at", "by", "or", "and", "the", "a", "an", "from",
+})
+
+
+def _short_glue_segment(chunk, alongside_tokens=False):
+    if not alongside_tokens:
+        return False
+    stripped = chunk.strip() if isinstance(chunk, str) else ""
+    words = re.findall(r"[A-Za-z]+", stripped)
+    return len(words) == 1 and words[0].lower() in GLUE_WORDS
 
 
 def _convert_prose_segments(text, convert_core, error="transliterate"):
@@ -1078,18 +1108,61 @@ def strip_json_fence(text):
     return raw.strip()
 
 
+def extract_json_object(text):
+    start = text.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escape = False
+    for index, char in enumerate(text[start:], start):
+        if in_string:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    end = text.rfind("}")
+    if end > start:
+        return text[start:end + 1]
+    return None
+
+
+PYTHON_NODE_COMMAND = re.compile(
+    r"(?i)(?:\b(?:npm|npx|yarn|pnpm|node)\b|package(?:-lock)?\.json)"
+)
+
+
+def python_safe_command(kind, command, fallback):
+    chosen = command.strip() if isinstance(command, str) and command.strip() else fallback
+    if kind == "python" and PYTHON_NODE_COMMAND.search(chosen or ""):
+        return fallback
+    return chosen
+
+
 def parse_cowork_json(text):
     if not isinstance(text, str) or not text.strip():
         return None
     raw = strip_json_fence(text)
+    data = None
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        start, end = raw.find("{"), raw.rfind("}")
-        if start < 0 or end <= start:
+        blob = extract_json_object(raw)
+        if not blob:
             return None
         try:
-            data = json.loads(raw[start:end + 1])
+            data = json.loads(blob)
         except json.JSONDecodeError:
             return None
     if not isinstance(data, dict):
@@ -1129,14 +1202,21 @@ def parse_cowork_json(text):
 
 def localize_cowork_text(text, lang, remaining=None):
     if lang == "en" or not isinstance(text, str) or not text.strip():
-        return text
+        return text, False
+    original = text.strip()
     budget = COWORK_TOTAL_TIMEOUT if remaining is None else max(1.0, float(remaining))
-    translated = translate_text(
-        text[:1000], "en", lang, "mayura:v1",
-        total_timeout=budget,
-        segment_timeout=min(COWORK_SEGMENT_TIMEOUT, budget),
-    )
-    return translated["translated_text"]
+    try:
+        translated = translate_text(
+            original[:1000], "en", lang, "mayura:v1",
+            total_timeout=budget,
+            segment_timeout=min(COWORK_SEGMENT_TIMEOUT, budget),
+        )
+        localized = translated.get("translated_text") if isinstance(translated, dict) else None
+        if not isinstance(localized, str) or not localized.strip() or placeholder_leaked(localized):
+            return original, False
+        return localized, True
+    except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
+        return original, False
 
 
 def redact_cowork_evidence(text):
@@ -1218,14 +1298,21 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
         return workspace
     try:
+        allowed_commands = "; ".join(COMMANDS.get(workspace["kind"], COMMANDS["unknown"]))
         prompt = (
             "You are a Sarvam Cowork teammate coordinating a CI incident. "
             "Return JSON only with keys handoff_summary, escalation_notes and checklist. "
+            "Write every JSON string in English. Do not emit Hindi, Tamil, Marathi or any other Indic script. "
             "handoff_summary is two short English sentences. "
             "escalation_notes is one English sentence naming the owner and severity. "
             "checklist is an array of objects with owner, action, command and priority. "
-            "Keep identifiers such as httpx, TS2305, ENOSPC and package.json in Latin script. "
+            "Keep identifiers such as httpx, pytest, TS2305, ENOSPC and file paths in Latin script. "
             "Never request secrets or the full raw log. "
+            f"Failure kind: {workspace['kind']}. "
+            f"Use only commands appropriate for this kind. Preferred commands: {allowed_commands}. "
+            "If kind is python, recommend Python commands such as pyproject.toml, requirements.txt, "
+            "pip list, python -m pip show and python -m pytest. Never recommend cat package.json, "
+            "npm, npx or other Node commands for a Python ModuleNotFoundError. "
             f"Owner: {workspace['owner']}. Severity: {workspace['severity']}. "
             f"Collaborators: {', '.join(workspace['collaborators']) or 'none'}. "
             f"Category: {workspace['category']}. Evidence: {redact_cowork_evidence(workspace['evidence_line'])}."
@@ -1250,15 +1337,16 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             raise VoiceError("answer")
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
+        mayura_used = False
+        mayura_live = False
+        escalation_ok = False
         if lang != "en":
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
-            if remaining <= 0:
-                raise VoiceError("translate")
-            handoff = localize_cowork_text(handoff, lang, remaining)
+            handoff, handoff_ok = localize_cowork_text(handoff, lang, remaining if remaining > 0 else 1.0)
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
-            if remaining <= 0:
-                raise VoiceError("translate")
-            escalation = localize_cowork_text(escalation, lang, remaining)
+            escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
+            mayura_used = handoff_ok
+            mayura_live = handoff_ok or escalation_ok
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1271,23 +1359,41 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
                     **item,
                     "owner": live.get("owner") or item["owner"],
                     "action": live.get("action") or item["action"],
-                    "command": live.get("command") or item["command"],
+                    "command": python_safe_command(
+                        workspace["kind"], live.get("command"), item["command"]
+                    ),
                     "priority": live.get("priority") or item["priority"],
                 })
             workspace["checklist"] = merged
+        else:
+            workspace["checklist"] = [
+                {**item, "command": python_safe_command(workspace["kind"], item.get("command"), item["command"])}
+                for item in workspace["checklist"]
+            ]
         workspace["mode"] = "live"
         workspace["privacy"] = "sarvam"
         workspace["model"] = "sarvam-105b-conversations"
-        workspace["notice"] = (
-            "Cowork used Sarvam 105B"
-            + (" and Mayura Translate" if lang != "en" else "")
-            + " for the team handoff."
-        )
+        workspace["mayura"] = mayura_used
+        workspace["mayura_live"] = mayura_live
+        if lang != "en" and mayura_used:
+            workspace["notice"] = "Cowork used Sarvam 105B and Mayura Translate for the team handoff."
+        elif lang != "en" and escalation_ok:
+            workspace["notice"] = (
+                "Cowork used Sarvam 105B for the team handoff. The team handoff fell back to English; "
+                "Mayura Translate localized the escalation notes."
+            )
+        elif lang != "en":
+            workspace["notice"] = (
+                "Cowork used Sarvam 105B for the team handoff. Translation was unavailable, "
+                "so the English live handoff was kept."
+            )
+        else:
+            workspace["notice"] = "Cowork used Sarvam 105B for the team handoff."
         workspace = refresh_cowork_markdown(workspace)
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
         workspace["telemetry"] = telemetry_payload(
-            "sarvam-105b-conversations" + ("+mayura:v1" if lang != "en" else ""),
+            "sarvam-105b-conversations" + ("+mayura:v1" if mayura_live else ""),
             latency, True,
         )
         return workspace
