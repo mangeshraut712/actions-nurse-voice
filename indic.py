@@ -199,17 +199,21 @@ SCRIPTS["ml"] = {
 
 PLACEHOLDER_LEAK = re.compile(
     r"(?:TKN|tkn)\s*\d+\s*(?:TKN|tkn)"
-    r"|टी\s*के\s*ए\s*\d*\s*ट\s*के\s*एन"
+    r"|टी\.?\s*के\.?\s*(?:ए|एन)\.?\s*\d*\.?\s*ट[ीि]\.?\s*के\.?\s*(?:ए|एन)"
+    r"|टीके[एन]\d*टके[एन]"
     r"|टीकेए\d*टकेएन"
-    r"|டி\.?\s*கே\.?\s*என்\.?\s*\d+\.?\s*டி\.?\s*கே\.?\s*என்"
-    r"|టి\s*కె\s*ఎన్\s*\d*\s*టి\s*కె\s*ఎన్"
-    r"|ಟಿ\s*ಕೆ\s*ಎನ್\s*\d*\s*ಟಿ\s*ಕೆ\s*ಎನ್"
-    r"|ടി\s*കെ\s*എൻ\s*\d*\s*ടി\s*കെ\s*എൻ"
-    r"|ટી\s*કે\s*એન\s*\d*\s*ટી\s*કે\s*એન"
-    r"|টি\s*কে\s*এন\s*\d*\s*টি\s*কে\s*এন"
-    r"|ਟੀ\s*ਕੇ\s*ਐਨ\s*\d*\s*ਟੀ\s*ਕੇ\s*ਐਨ",
+    r"|டி\.?\s*கே\.?\s*என்\.?\s*\d*\.?\s*டி\.?\s*கே\.?\s*என்"
+    r"|టి\.?\s*కె\.?\s*ఎన్\.?\s*\d*\.?\s*టి\.?\s*కె\.?\s*ఎన్"
+    r"|ಟಿ\.?\s*ಕೆ\.?\s*ಎನ್\.?\s*\d*\.?\s*ಟಿ\.?\s*ಕೆ\.?\s*ಎನ್"
+    r"|ടി\.?\s*കെ\.?\s*എൻ\.?\s*\d*\.?\s*ടി\.?\s*കെ\.?\s*എൻ"
+    r"|ટી\.?\s*કે\.?\s*એન\.?\s*\d*\.?\s*ટી\.?\s*કે\.?\s*એન"
+    r"|টি\.?\s*কে\.?\s*এন\.?\s*\d*\.?\s*টি\.?\s*কে\.?\s*এন"
+    r"|ਟੀ\.?\s*ਕੇ\.?\s*ਐਨ\.?\s*\d*\.?\s*ਟੀ\.?\s*ਕੇ\.?\s*ਐਨ",
     re.I,
 )
+
+REDACTION_MARKER = re.compile(r"\[(?:REDACTED|redacted)\]")
+HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern)
 
 
 def protect_tokens(text):
@@ -224,10 +228,19 @@ def protect_tokens(text):
 
 def split_identifiers(text):
     """Split prose from Latin identifiers so Sarvam never sees placeholder tokens."""
+    return _split_held(text, TECH_TOKEN)
+
+
+def split_translate_tokens(text):
+    """Split prose from identifiers and redaction markers before Mayura translation."""
+    return _split_held(text, HOLD_TOKEN)
+
+
+def _split_held(text, pattern):
     parts = []
     held = []
     last = 0
-    for match in TECH_TOKEN.finditer(text):
+    for match in pattern.finditer(text):
         if match.start() > last:
             parts.append(("text", text[last:match.start()]))
         token = match.group(0)

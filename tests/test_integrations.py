@@ -22,7 +22,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_translate_mayura_payload_and_token_restore(self):
         self.request.return_value = {
-            "translated_text": "பைதான் TKN0TKN தொகுதியைக் கண்டுபிடிக்கவில்லை.",
+            "translated_text": "பைதான் தொகுதியைக் கண்டுபிடிக்கவில்லை.",
             "source_language_code": "en-IN",
         }
         data = server.dispatch("/api/translate", {
@@ -38,7 +38,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(payload["model"], "mayura:v1")
         self.assertEqual(payload["source_language_code"], "en-IN")
         self.assertEqual(payload["target_language_code"], "ta-IN")
-        self.assertIn("TKN0TKN", payload["input"])
+        self.assertNotIn("TKN", payload["input"])
         self.assertNotIn("httpx", payload["input"])
         self.assertIn("httpx", data["translated_text"])
         self.assertNotIn("TKN", data["translated_text"])
