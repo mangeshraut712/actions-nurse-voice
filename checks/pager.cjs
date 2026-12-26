@@ -46,10 +46,33 @@ async function check(browser, width) {
   await page.waitForFunction(() => document.querySelector('#modeBadge').innerText.includes('configured'));
   assert.match(await page.innerText('#trustBar'), /Live calls labeled per step/);
   const pill = id => page.innerText('[data-product="'+id+'"] [data-pill]');
+  await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
+  let diagnoses = 0;
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/diagnose') diagnoses++;
+  });
   const run = async lang => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const waiting = page.waitForRequest(req => req.url().endsWith('/api/analyze-document'));
+    await page.route('**/api/analyze-document', async route => {
+      await gate;
+      await route.continue();
+    }, {times:1});
     await page.click('[data-demo-lang="'+lang+'"]');
     await page.click('#runPagerDemo');
+    await waiting;
+    try {
+      assert.equal(diagnoses, 0);
+      assert.equal(await page.innerText('#pagerReadback'), scripts[lang]);
+      assert.equal(await page.innerText('#pagerDemoBadge'), 'running');
+      assert.equal(await page.innerText('#receiptCount'), '0 confirmed live responses');
+      assert.match(await page.textContent('#receiptRows'), /Browser rules/);
+      assert.match(await page.innerText('#diagnoseTelemetry'), /OFFLINE/);
+      assert.match(await page.innerText('#log .hit'), /ModuleNotFoundError.*httpx/);
+    } finally { release(); }
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+    assert.equal(diagnoses, 0);
     await page.waitForFunction(() => document.querySelector('#demoAudio').currentTime > 0);
     assert.match(await page.innerText('#readbackSource'), speechId === 'custom-tts' ? /Custom TTS · live/ : /Bulbul/);
     await page.click('#receiptDetails summary');
@@ -103,6 +126,26 @@ async function check(browser, width) {
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
   assert(await page.isHidden('#jobTermNotice'));
+  // A new log must stop the demo even while its first request is pending.
+  let releasePending;
+  const pending = new Promise(resolve => { releasePending = resolve; });
+  await page.route('**/api/analyze-document', async route => {
+    await pending;
+    await route.abort();
+  }, {times:1});
+  const started = page.waitForRequest(req => req.url().endsWith('/api/analyze-document'));
+  await page.click('#runPagerDemo');
+  await started;
+  try {
+    await page.click('#edit');
+    await page.fill('#raw', "ModuleNotFoundError: No module named 'pandas'");
+    await page.click('#run');
+    await page.waitForFunction(() => document.querySelector('#log .hit')?.textContent.includes('pandas'));
+    await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled, null, {timeout:5000});
+    assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
+    assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
+    assert.doesNotMatch(await page.innerText('#script'), /httpx/);
+  } finally { releasePending(); }
   for (const online of [true, false]) {
     if (!online) {
       await page.route('**/api/status', r => r.fulfill({json:{...status, live:false}}));

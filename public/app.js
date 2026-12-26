@@ -1511,22 +1511,27 @@ function showPagerSample() {
   $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
 }
 function seedPagerAnalysis() {
-  if (result && currentLog === PAGER_LOG) return;
+  const diagnosisStart = performance.now();
   const found = diagnoseLocal(PAGER_LOG);
-  renderLog(PAGER_LOG, {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind]});
+  const elapsed = performance.now() - diagnosisStart;
+  renderLog(PAGER_LOG, {...found, model:'local-rules', mode:'offline', latency_ms:elapsed});
+  showTelemetry('diagnoseTelemetry', result, 'local-rules');
+  enableHandoffExport();
+  return result;
 }
 function prepareDemoCowork() {
   $('coworkOwner').value = 'on-call';
   $('coworkSeverity').value = 'high';
   $('coworkCollaborators').value = 'Asha, Ravi';
 }
-async function playDemoAudio(blobOrUrl) {
+async function playDemoAudio(blobOrUrl, signal) {
   const player = $('demoAudio');
   pauseAll();
   if (player.src && player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
   player.src = blobOrUrl;
   $('demoPlay').disabled = false;
   await startWaveform(player);
+  signal.throwIfAborted();
   try { await player.play(); $('demoPlay').textContent = 'Ⅱ'; }
   catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
 }
@@ -1579,7 +1584,7 @@ function startReceipt(signal) {
     list.append(li);
   }
   row('Skipped', 'Microphone and dictation · text input', '—');
-  if (!live) row('Offline', 'Browser rules and local briefing', '—');
+  row('Offline', 'Browser rules and reviewed briefing', '—');
   if (demoLang === 'en') row('Skipped', 'Briefing translation · English', '—');
   return async (route, body) => {
     const started = performance.now();
@@ -1606,14 +1611,22 @@ function startReceipt(signal) {
 async function runPagerDemo() {
   if (!$('runPagerDemo')) return;
   demoAbort?.abort();
-  demoAbort = new AbortController();
-  const signal = demoAbort.signal;
+  const run = demoAbort = new AbortController();
+  const signal = run.signal;
+  let analysisSignal;
+  const stopDemo = () => {
+    run.abort();
+    $('demoAudio').pause();
+    $('demoPlay').disabled = true;
+    $('pagerDemoBadge').textContent = 'stopped';
+    notice('Pager demo stopped because the log changed.');
+  };
   const requestStep = startReceipt(signal);
   const button = $('runPagerDemo');
   button.disabled = true;
   const selectors = document.querySelectorAll('#demoLangs button, #languages button');
   for (const selector of selectors) selector.disabled = true;
-  try { await ensureDemoAudio(); } catch {}
+  ensureDemoAudio().catch(() => {});
   pauseAll();
   if ($('demoAudio')) {
     $('demoAudio').pause();
@@ -1646,26 +1659,16 @@ async function runPagerDemo() {
     setNodePill('saaras', 'skipped', 'offline');
     setNodePill('dictate', 'skipped', 'offline');
     notice('Using a text log. Microphone and dictation skipped.');
-    const beforePager = version;
-    await analyze(PAGER_LOG);
-    if (signal.aborted) return;
-    if (!(result && currentLog === PAGER_LOG)) {
-      if (!result && version === beforePager + 1) seedPagerAnalysis();
-      else {
-        notice('Demo stopped because another log analysis started.');
-        return;
-      }
-    }
-    let diagnosis = result;
-    if (live) {
-      try {
-        const diagnosed = await timed('diagnose', () => requestStep('/api/diagnose', {log: PAGER_LOG, lang: demoLang}).then(r => r.json()));
-        diagnosis = diagnosed.value;
-      } catch (error) {
-        if (error?.name === 'AbortError') throw error;
-        liveFallbacks += 1;
-      }
-    }
+    // Show the reviewed sample even if the first network request stalls.
+    const diagnosis = seedPagerAnalysis();
+    // reset() aborts this controller on edit, sample change or another analysis.
+    analysisSignal = controller.signal;
+    analysisSignal.addEventListener('abort', stopDemo, {once:true});
+    const spoken = diagnosis.scripts[demoLang];
+    $('readbackSource').textContent = 'Reviewed briefing';
+    $('pagerReadback').textContent = spoken;
+    $('pagerDemoBadge').textContent = 'running';
+    $('pagerDemoBadge').classList.remove('live', 'offline');
     let parsed = {value:null, ms:0};
     if (live) {
       try {
@@ -1673,6 +1676,7 @@ async function runPagerDemo() {
         pulseProduct('document-ai', parsed.ms, parsed.value?.source === 'document-ai' ? 'live' : 'local');
         if (!parsed.value) liveFallbacks += 1;
       } catch (error) {
+        signal.throwIfAborted();
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
         pulseProduct('document-ai', null, 'fallback');
@@ -1687,6 +1691,7 @@ async function runPagerDemo() {
           return response.json();
         });
       } catch (error) {
+        signal.throwIfAborted();
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
         evaled.value = null;
@@ -1699,6 +1704,7 @@ async function runPagerDemo() {
         if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
         $('prismPlan').value = JSON.stringify(prism.value, null, 2);
       } catch (error) {
+        signal.throwIfAborted();
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
         const plan = localPrism(PAGER_LOG, '');
@@ -1718,11 +1724,11 @@ async function runPagerDemo() {
         pulseProduct('token-factory', null, 'live');
         recordModelCall('sarvam-105b-conversations', asked.ms, 'LIVE');
       } catch {
+        signal.throwIfAborted();
         liveFallbacks += 1;
         pulseProduct('sarvam-105b', null, 'fallback');
       }
     } else pulseProduct('sarvam-105b', null, 'skipped');
-    const spoken = diagnosis?.scripts?.[demoLang] || copy.scripts[diagnosis?.kind || 'python'][demoLang];
     if (demoLang !== 'en') {
       if (live) {
         try {
@@ -1738,15 +1744,13 @@ async function runPagerDemo() {
           pulseProduct('mayura', translated.ms, 'live');
           recordModelCall('mayura:v1', translated.ms, 'LIVE');
         } catch {
+          signal.throwIfAborted();
           liveFallbacks += 1;
           pulseProduct('mayura', null, 'fallback');
           recordModelCall('mayura:v1', null, 'OFFLINE');
         }
       } else pulseProduct('mayura', null, live ? 'local' : 'offline');
     } else pulseProduct('mayura', null, 'skipped');
-    $('readbackSource').textContent = 'Reviewed briefing';
-    $('pagerReadback').textContent = spoken;
-    $('script').textContent = spoken;
     let played = false;
     if (live) {
       try {
@@ -1759,12 +1763,14 @@ async function runPagerDemo() {
         pulseProduct('bulbul', spokenRes.ms, speechMode);
         if (speechMode === 'live') recordModelCall(speechModel, spokenRes.ms, 'LIVE');
         else recordModelCall(speechModel, spokenRes.ms, 'OFFLINE');
-        await playDemoAudio(URL.createObjectURL(blob));
+        await playDemoAudio(URL.createObjectURL(blob), signal);
+        signal.throwIfAborted();
         const speechLabel = speechCalls?.some(call => call.name === 'custom-tts') ? 'Custom TTS' :
           (speechModel ? 'Bulbul' : 'Speech');
         $('readbackSource').textContent = speechLabel+' · '+speechMode+' speech from this script';
         played = true;
       } catch {
+        signal.throwIfAborted();
         liveFallbacks += 1;
         pulseProduct('bulbul', null, 'replay');
         recordModelCall(speechModel, null, 'OFFLINE');
@@ -1772,10 +1778,12 @@ async function runPagerDemo() {
     }
     if (!played) {
       if (!replay) await loadReplay();
+      signal.throwIfAborted();
       const clip = (replay && (diagnosis?.kind || 'python') === 'python') ? replay[demoLang] : null;
       pulseProduct('bulbul', null, clip ? 'replay' : (live ? 'local' : 'offline'));
       if (clip) {
-        await playDemoAudio('data:audio/mpeg;base64,' + clip.answer);
+        await playDemoAudio('data:audio/mpeg;base64,' + clip.answer, signal);
+        signal.throwIfAborted();
         $('readbackSource').textContent = 'Recorded answer · briefing below';
         played = true;
       }
@@ -1788,12 +1796,14 @@ async function runPagerDemo() {
         pulseProduct('voice-agents', agent.ms, agentMode);
         if (!played && agent.value.audio && agent.value.answer) {
           const binary = Uint8Array.from(atob(agent.value.audio), c => c.charCodeAt(0));
-          await playDemoAudio(URL.createObjectURL(new Blob([binary], {type:'audio/wav'})));
+          await playDemoAudio(URL.createObjectURL(new Blob([binary], {type:'audio/wav'})), signal);
+          signal.throwIfAborted();
           $('readbackSource').textContent = 'Voice assistant · spoken answer';
           $('pagerReadback').textContent = agent.value.answer;
           played = true;
         }
       } catch {
+        signal.throwIfAborted();
         liveFallbacks += 1;
         pulseProduct('voice-agents', null, 'fallback');
       }
@@ -1802,6 +1812,7 @@ async function runPagerDemo() {
         pulseProduct('content-studio', studio.ms, studio.value.mode);
         applyStudioBrief(studio.value);
       } catch {
+        signal.throwIfAborted();
         liveFallbacks += 1;
         applyStudioBrief(localStudio());
         pulseProduct('content-studio', null, 'fallback');
@@ -1819,6 +1830,7 @@ async function runPagerDemo() {
         }
         $('coworkNotice').textContent = cowork.value.notice || ('Cowork workspace · '+cowork.value.mode);
       } catch (error) {
+        signal.throwIfAborted();
         if (error?.name === 'AbortError') throw error;
         try {
           prepareDemoCowork();
@@ -1850,8 +1862,10 @@ async function runPagerDemo() {
     $('pagerDemoBadge').classList.toggle('offline', badge !== 'live');
     if (!played) $('pagerDemoNotice').textContent += ' Read the briefing if audio is unavailable for this language.';
   } catch (error) {
-    if (error?.name !== 'AbortError') notice('Demo used the offline path after a live request failed. The log and patch are still available.');
+    $('pagerDemoBadge').textContent = 'stopped';
+    if (!signal.aborted) notice('The demo stopped early. The sample log and proposed patch are still available.');
   } finally {
+    analysisSignal?.removeEventListener('abort', stopDemo);
     for (const selector of selectors) selector.disabled = false;
     button.disabled = false;
   }
