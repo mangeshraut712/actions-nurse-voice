@@ -1532,8 +1532,14 @@ async function playDemoAudio(blobOrUrl, signal) {
   $('demoPlay').disabled = false;
   await startWaveform(player);
   signal.throwIfAborted();
-  try { await player.play(); $('demoPlay').textContent = 'Ⅱ'; }
-  catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
+  try {
+    await player.play();
+    signal.throwIfAborted();
+    $('demoPlay').textContent = 'Ⅱ';
+  } catch {
+    signal.throwIfAborted();
+    $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.';
+  }
 }
 // The pager receipt is scoped to one demo. It never stores the request body.
 const RECEIPT_ENDPOINTS = new Map([
@@ -1892,10 +1898,15 @@ function mountWave5() {
     if (!player.src) return;
     if (!player.paused) { player.pause(); $('demoPlay').textContent = '▶'; return; }
     pauseAll();
+    const signal = demoAbort?.signal;
     const playing = player.play();
     startWaveform(player);
-    try { await playing; $('demoPlay').textContent = 'Ⅱ'; }
-    catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
+    try {
+      await playing;
+      if (!signal?.aborted) $('demoPlay').textContent = 'Ⅱ';
+    } catch {
+      if (!signal?.aborted) $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.';
+    }
   };
   if ($('demoAudio')) {
     $('demoAudio').onplay = () => { audio.pause(); answerAudio?.pause(); preview.pause(); $('dictatePreview')?.pause(); };

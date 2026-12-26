@@ -126,6 +126,25 @@ async function check(browser, width) {
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
   assert(await page.isHidden('#jobTermNotice'));
+  // Model a pending play() rejected by pause() during a log change.
+  await page.evaluate(() => {
+    const player = document.querySelector('#demoAudio');
+    player.play = () => new Promise((resolve, reject) => {
+      player.pause = () => {
+        delete player.pause;
+        delete player.play;
+        reject(new DOMException('Interrupted', 'AbortError'));
+      };
+    });
+  });
+  await page.click('#runPagerDemo');
+  await page.waitForFunction(() => Object.hasOwn(document.querySelector('#demoAudio'), 'pause'));
+  await page.click('#edit');
+  await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  assert.match(await page.innerText('#pagerDemoNotice'), /stopped because the log changed/);
+  assert(await page.isDisabled('#demoPlay'));
+  await page.click('#edit');
+  await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
   // A new log must stop the demo even while its first request is pending.
   let releasePending;
   const pending = new Promise(resolve => { releasePending = resolve; });
