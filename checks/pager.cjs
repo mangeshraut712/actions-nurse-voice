@@ -25,7 +25,7 @@ async function check(browser, width) {
   const status = await (await page.request.get(base+'/api/status')).json();
   assert.equal(status.keyed, false, 'Use a keyless server');
   const scripts = (await (await page.request.get(base+'/copybook.json')).json()).scripts.python;
-  let translation = 'पहले httpx जाँचें।';
+  let translation = 'देखें कि नौकरी किस फ़ोल्डर में चलती है। पहले httpx जाँचें।';
   let speech;
   let speechId = 'bulbul:v4-flash';
   const headers = calls => ({'X-Readback-Calls': JSON.stringify(calls)});
@@ -79,21 +79,30 @@ async function check(browser, width) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };
   await run('hi');
+  assert(await page.isVisible('#jobTermNotice'));
+  assert.match(await page.innerText('#jobTermNotice'), /नौकरी.*जॉब/);
   await page.click('#translationComparison summary');
   assert.equal(await page.innerText('#pagerTranslation'), translation);
+  translation = 'पहले httpx जाँचें।';
+  await run('hi');
+  assert(await page.isHidden('#jobTermNotice'));
   await run('en');
+  assert(await page.isHidden('#jobTermNotice'));
   assert.equal(await pill('mayura'), 'skipped');
   assert(await page.isHidden('#translationComparison'));
+  assert(await page.isHidden('#jobTermNotice'));
   assert.equal(await page.textContent('#pagerTranslation'), '');
   translation = 'नाम नहीं मिला।';
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
+  assert(await page.isHidden('#jobTermNotice'));
   speechId = 'custom-tts';
   translation = null;
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
+  assert(await page.isHidden('#jobTermNotice'));
   for (const online of [true, false]) {
     if (!online) {
       await page.route('**/api/status', r => r.fulfill({json:{...status, live:false}}));

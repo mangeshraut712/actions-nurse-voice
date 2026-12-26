@@ -163,6 +163,7 @@ footer{justify-content:center;font-size:14px;margin:24px 0 45px}footer svg{flex:
 #notice{font-weight:600;margin:10px 0}
 #coach audio{max-width:100%}
 
+#jobTermNotice{margin:14px 0 0;padding:10px 14px;background:#28392f;border-left:3px solid #edca81;color:#fff1ca;line-height:1.55;overflow-wrap:anywhere}
 #translationComparison{margin-top:16px;border-top:1px solid #52776b;padding-top:12px;color:#d7efe4;overflow-wrap:anywhere}
 #translationComparison summary{cursor:pointer;font-weight:600}
 
