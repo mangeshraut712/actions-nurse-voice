@@ -1626,6 +1626,7 @@ async function runPagerDemo() {
   $('pagerLog').innerHTML = highlightLog(PAGER_LOG);
   $('pagerDiff').innerHTML = highlightDiff(PAGER_DIFF);
   $('readbackSource').textContent = '';
+  $('jobTermNotice').hidden = true;
   $('translationComparison').hidden = true;
   $('translationComparison').open = false;
   $('pagerTranslation').textContent = '';
@@ -1731,6 +1732,9 @@ async function runPagerDemo() {
           $('pagerTranslation').textContent = translation;
           $('pagerTranslation').lang = demoLang;
           $('translationComparison').hidden = false;
+          // Flag the observed ambiguity only in this fixed Hindi CI example.
+          $('jobTermNotice').hidden = !(demoLang === 'hi' && spoken.includes('जॉब') &&
+            /(?:^|[^\p{L}\p{M}])नौकरी(?![\p{L}\p{M}])/u.test(translation));
           pulseProduct('mayura', translated.ms, 'live');
           recordModelCall('mayura:v1', translated.ms, 'LIVE');
         } catch {
