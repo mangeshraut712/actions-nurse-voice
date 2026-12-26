@@ -41,6 +41,17 @@ def verify():
         handoff = server.dispatch("/api/cowork", sample)
         require(handoff["mode"] == "offline" and evidence in handoff["markdown"], "Handoff evidence")
         print("Offline handoff retains the matching line")
+        # Swap just the package. Evidence must change and the recorded example must disappear.
+        other = evidence.replace("httpx", "pandas")
+        custom = dict(sample, log=sample["log"].replace(evidence, other))
+        diagnosis = server.dispatch("/api/diagnose", custom)
+        require(diagnosis["line"] == 2 and all(
+            "httpx" not in text and "pandas" not in text for text in diagnosis["scripts"].values()
+        ), "Unexpected package in fixed speech")
+        handoff = server.dispatch("/api/cowork", custom)
+        require(other in handoff["markdown"] and "httpx" not in handoff["markdown"], "Stale sample")
+        require("python -m pip list" in handoff["markdown"], "Expected dependency inspection")
+        print("Changed module • pandas retained in evidence • fixed speech • python -m pip list")
         stress = server.dispatch("/api/stress-test", {"lang":"hi-IN"})
         require(stress["mode"] == "offline" and len(stress["probes"]) == 3 and stress["passed"] and stress["score"] == "251/251", "Stress probes or offline matrix")
         print("PASS • 3 local probes • 251/251 offline checks")
