@@ -119,6 +119,23 @@ async function check(browser, width) {
     assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };
+  // One route per Token Factory model. The shared service adds no extra count.
+  await page.route('**/api/ask', r => r.fulfill({
+    headers:headers({'v2/chat/completions':{'sarvam-105b-conversations':{count:1,ms:23}}}),
+    json:{answer:'Check httpx',mode:'live'}
+  }), {times:1});
+  await page.click('[data-demo-lang="en"]');
+  await page.click('#runPagerDemo');
+  await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  await page.click('#receiptDetails summary');
+  const pair = await receiptFile();
+  assert.equal(pair.confirmedResponses, 2);
+  assert.deepEqual(pair.steps.filter(step => step.service === 'Token Factory')
+    .map(step => [step.model, step.endpoint, step.responses, step.providerMs]), [
+    ['sarvam-prism', '/v2/systemone', 1, 15],
+    ['sarvam-105b-conversations', '/v2/chat/completions', 1, 23]
+  ]);
+  assert.equal(await page.innerText('#receiptCount'), '2 confirmed live responses');
   await run('hi');
   assert(await page.isVisible('#jobTermNotice'));
   assert.match(await page.innerText('#jobTermNotice'), /नौकरी.*जॉब/);
