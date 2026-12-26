@@ -1170,6 +1170,10 @@ if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
   try {
     let refAudio = null;
     if (!voiceId && file) {
+      if (file.size > 10_000_000) {
+        $('studioNotice').textContent = 'Reference clip must be at most 10MB.';
+        return;
+      }
       refAudio = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || '').split(',').pop());

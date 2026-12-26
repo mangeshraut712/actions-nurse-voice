@@ -386,6 +386,8 @@ def token_factory_complete(messages, model=None, max_tokens=240, temperature=0.2
     if not isinstance(messages, list) or not messages:
         raise ValueError
     payload = dict(model=chosen, messages=messages, max_tokens=max_tokens, temperature=temperature)
+    if chosen != "gemma4":
+        payload["reasoning_effort"] = "low"
     started = time.monotonic()
     obj = request_json("v2/chat/completions", json.dumps(payload).encode(), "application/json", timeout=timeout)
     try:
@@ -445,8 +447,18 @@ def decode_clone_audio(encoded):
     if len(audio) > 10_000_000 or len(audio) < 44:
         raise ValueError("ref_audio must be a WAV or MP3 clip of at most 10MB")
     if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE":
+        try:
+            with wave.open(io.BytesIO(audio), "rb") as clip:
+                rate = clip.getframerate() or 1
+                duration = clip.getnframes() / float(rate)
+            if duration > 15:
+                raise ValueError("ref_audio must be at most 15 seconds")
+        except ValueError:
+            raise
+        except (wave.Error, EOFError, ZeroDivisionError):
+            pass
         return audio, "wav", "audio/wav"
-    if audio.startswith(b"ID3") or audio[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+    if audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0):
         return audio, "mp3", "audio/mpeg"
     raise ValueError("ref_audio must be WAV or MP3")
 
@@ -1420,7 +1432,7 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
                                    max_tokens=280, temperature=0.2)).encode()
             obj = request_json("v2/chat/completions", body, "application/json")
             try:
-                raw_answer = chat_message_text(obj["choices"][0]["message"])
+                raw_answer = obj["choices"][0]["message"]["content"].strip()
             except (TypeError, KeyError, AttributeError, IndexError):
                 raise VoiceError("answer") from None
             if not raw_answer:
@@ -1860,7 +1872,7 @@ def prism_diagnose(log, report, lang, model=None):
                                              {"role": "user", "content": plan["briefing"]}],
                                    max_tokens=240, temperature=0.2)).encode()
             obj = request_json("v2/chat/completions", body, "application/json")
-            raw = chat_message_text(obj["choices"][0]["message"])
+            raw = obj["choices"][0]["message"]["content"]
             parsed = parse_agent_json(raw)
             if not parsed:
                 try:
@@ -1879,8 +1891,10 @@ def prism_diagnose(log, report, lang, model=None):
                 plan["mode"] = "live"
         except (VoiceError, TypeError, KeyError, IndexError):
             plan["mode"] = "local"
+        factory_model = model or DEFAULT_TOKEN_FACTORY_MODEL
+        if factory_model not in TOKEN_FACTORY_OPEN_MODELS:
+            raise ValueError("model must be a Token Factory open-weight id such as gemma4 or glm5.3-flash")
         try:
-            factory_model = model or DEFAULT_TOKEN_FACTORY_MODEL
             verified = token_factory_complete(
                 [{"role": "system", "content":
                   "You verify a CI fix. Reply with one short English sentence. "
@@ -1888,16 +1902,14 @@ def prism_diagnose(log, report, lang, model=None):
                  {"role": "user", "content":
                   "Category: " + plan["root_cause_category"] + ". First check: "
                   + ((plan.get("next_checks") or ["Inspect the failing step."])[0])}],
-                model=factory_model, max_tokens=120, temperature=0.2, timeout=12,
+                model=factory_model, max_tokens=512, temperature=0.2, timeout=12,
             )
             reject_sample_leak(speech_kind(plan["kind"], plan["evidence_line"]), verified["text"])
             plan["token_factory_model"] = verified["model"]
             plan["token_usage"] = verified["token_usage"]
             plan["fix_verification"] = verified["text"][:300]
-            if plan["mode"] != "live":
-                plan["mode"] = "live"
-        except (VoiceError, TypeError, KeyError, IndexError, ValueError):
-            plan.setdefault("token_factory_model", model or DEFAULT_TOKEN_FACTORY_MODEL)
+        except (VoiceError, TypeError, KeyError, IndexError):
+            plan["token_factory_model"] = factory_model
     return plan
 
 
@@ -1940,9 +1952,11 @@ def status_payload():
                 {"product": "Voice Agents", "endpoint": "POST /v2/chat/completions",
                  "model": VOICE_AGENT_MODEL},
                 {"product": "Content Studio", "endpoint": "GET /voices and POST /voices/clone",
-                 "model": CONTENT_STUDIO_LIST_MODEL},
+                 "model": CONTENT_STUDIO_LIST_MODEL, "models": [CONTENT_STUDIO_LIST_MODEL, CONTENT_STUDIO_CLONE_MODEL]},
                 {"product": "Cowork", "endpoint": "GET https://chat.sarvamclaw.sarvam.ai/v2/agents",
-                 "model": MANAGED_AGENTS_MODEL},
+                 "model": MANAGED_AGENTS_MODEL,
+                 "also_calls": ["POST /v2/chat/completions · sarvam-105b-conversations",
+                                "POST /translate · mayura:v1"]},
             ]}
 
 

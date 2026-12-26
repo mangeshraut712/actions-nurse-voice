@@ -45,15 +45,23 @@ class TokenFactoryLiveTests(unittest.TestCase):
             result = server.token_factory_complete([{"role": "user", "content": "Verify the fix."}])
         self.assertEqual(seen["path"], "v2/chat/completions")
         self.assertEqual(seen["payload"]["model"], "gemma4")
+        self.assertNotIn("reasoning_effort", seen["payload"])
         self.assertEqual(result["model"], "gemma4")
         self.assertEqual(result["token_usage"]["total_tokens"], 18)
         self.assertIn("installer", result["text"])
 
     def test_reasoning_content_fills_in_when_content_is_null(self):
-        with patch("server.request_json", return_value=chat_ok(None, reasoning="Check httpx on the runner.")):
+        seen = {}
+
+        def fake(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            seen["payload"] = json.loads(body)
+            return chat_ok(None, reasoning="Check httpx on the runner.")
+
+        with patch("server.request_json", side_effect=fake):
             result = server.token_factory_complete(
                 [{"role": "user", "content": "Verify."}], model="glm5.3-flash")
         self.assertEqual(result["model"], "glm5.3-flash")
+        self.assertEqual(seen["payload"]["reasoning_effort"], "low")
         self.assertEqual(result["text"], "Check httpx on the runner.")
 
     def test_rejects_unknown_open_weight_model(self):
@@ -89,6 +97,7 @@ class TokenFactoryLiveTests(unittest.TestCase):
             opener.return_value.open.side_effect = opener_side_effect
             result, raw = server.dispatch_with_receipt("/api/prism/diagnose", {
                 "log": LOG, "lang": "en", "model": "gemma4"})
+        self.assertEqual(result["mode"], "live")
         self.assertEqual(result["token_factory_model"], "gemma4")
         self.assertEqual(result["token_usage"]["model"], "gemma4")
         self.assertEqual(result["token_usage"]["total_tokens"], 28)
@@ -116,6 +125,33 @@ class TokenFactoryLiveTests(unittest.TestCase):
         self.assertEqual(plan["mode"], "live")
         self.assertIn("httpx", plan["briefing"])
         self.assertNotIn("fix_verification", plan)
+
+    def test_token_factory_success_does_not_mark_local_briefing_live(self):
+        def fake(path, body, mime, method="POST", timeout=45, limit=256000, extra_headers=None):
+            payload = json.loads(body) if body else {}
+            if path == "v2/systemone":
+                return {"model": "sarvam-prism", "answers": {"owner": {
+                    "type": "choice", "choice": "dependencies", "confidence": 0.9}}}
+            if payload.get("model") == "sarvam-105b-conversations":
+                raise server.VoiceError("service")
+            return chat_ok("Compare the installer.",
+                           {"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12})
+
+        with patch("server.keyed", return_value=True), patch("server.request_json", side_effect=fake):
+            plan = server.prism_diagnose(LOG, "", "en")
+        self.assertEqual(plan["mode"], "local")
+        self.assertEqual(plan["token_usage"]["total_tokens"], 12)
+        self.assertIn("fix_verification", plan)
+
+    def test_unsupported_prism_model_is_rejected(self):
+        with patch("server.keyed", return_value=True), patch("server.request_json") as request:
+            request.side_effect = [
+                {"model": "sarvam-prism", "answers": {"owner": {
+                    "type": "choice", "choice": "dependencies", "confidence": 0.9}}},
+                chat_ok(json.dumps({"briefing": "Check httpx.", "next_checks": ["pip show httpx"]})),
+            ]
+            with self.assertRaises(ValueError):
+                server.prism_diagnose(LOG, "", "en", model="not-a-model")
 
 
 class VoiceAgentLiveTests(unittest.TestCase):
@@ -420,6 +456,8 @@ class Wave11HandlerTests(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(data["mode"], "offline")
         self.assertEqual(json.loads(receipt), {})
+        conn_headers_status = self.request("GET", "/api/voices")
+        self.assertEqual(conn_headers_status[0], 200)
 
     def test_voice_clone_and_status_routes(self):
         with patch("server.keyed", return_value=False):

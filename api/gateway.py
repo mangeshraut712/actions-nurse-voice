@@ -114,6 +114,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path in ("/api/copybook", "/copybook"):
             return self.send_data(server.public_copy())
         if path in ("/api/voices", "/voices"):
+            if not allowed_origin(self.headers):
+                return self.send_data({"error": "invalid"}, 403)
+            ip = client_ip(self.headers, self.client_address[0] if self.client_address else "unknown")
+            if not allow_live_request(ip, path):
+                return self.send_data({"error": "limit"}, 429)
             try:
                 result, receipt = server.get_with_receipt(path)
             except server.VoiceError as exc:
