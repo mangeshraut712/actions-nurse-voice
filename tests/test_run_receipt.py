@@ -85,8 +85,10 @@ class RunReceiptTests(unittest.TestCase):
                 results = list(pool.map(lambda n: server.dispatch_with_receipt("/api/prism/diagnose", {"n": n}), range(8)))
         for n, (_, raw) in enumerate(results):
             self.assertNotIn("private", raw)
-            row = json.loads(raw)["v2/systemone"]["sarvam-prism"] if n else None
-        self.assertEqual(row["count"] if n else raw, n if n else "{}")
-        if n:
+            if not n:
+                self.assertEqual(raw, "{}")
+                continue
+            row = json.loads(raw)["v2/systemone"]["sarvam-prism"]
+            self.assertEqual(row["count"], n)
             self.assertEqual(row["provider"], "Sarvam Token Factory")
             self.assertIsNone(row["prompt_tokens"])
