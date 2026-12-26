@@ -1580,7 +1580,14 @@ function startReceipt(signal) {
     $('receiptCount').textContent = count + ' confirmed live ' + (count === 1 ? 'response' : 'responses');
   };
   render();
-  function row(state, label, duration) {
+  const language = demoLang;
+  const records = new Map();
+  $('downloadReceipt').onclick = () => {
+    const snapshot = {schema:'ci-readback/1', language, confirmedResponses:count,
+      steps:Array.from(records.values())};
+    downloadText('ci-readback-receipt.json', JSON.stringify(snapshot, null, 2), 'application/json');
+  };
+  function row(state, label, duration, detail = {label}) {
     const li = document.createElement('li');
     for (const value of [state, label, duration]) {
       const span = document.createElement('span');
@@ -1588,6 +1595,7 @@ function startReceipt(signal) {
       li.append(span);
     }
     list.append(li);
+    records.set(li, {state, ...detail});
     return li;
   }
   row('Skipped', 'Microphone and dictation · text input', '—');
@@ -1595,25 +1603,34 @@ function startReceipt(signal) {
   if (demoLang === 'en') row('Skipped', 'Briefing translation · English', '—');
   return async (route, body) => {
     const started = performance.now();
-    const duration = () => Math.round(performance.now()-started)+' ms';
-    const pending = row('Pending', route, '…');
+    const elapsed = () => Math.round(performance.now()-started);
+    const pending = row('Pending', route, '…', {route});
     try {
       const response = await demoFetch(route, body, signal);
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       const rows = providerRows(response);
-      pending.remove();
-      if (!rows) row('Unverified', route, duration());
-      else if (!rows.length) row(route === '/api/speak' ? 'Cached' : 'Offline', route, duration());
-      else for (const item of rows) {
+      if (!rows?.length) {
+        const state = !rows ? 'Unverified' : route === '/api/speak' ? 'Cached' : 'Offline';
+        const requestMs = elapsed();
+        row(state, route, requestMs+' ms', {route, requestMs});
+      } else for (const item of rows) {
+        const factory = ['v2/systemone', 'v2/chat/completions'].includes(item.path);
+        const service = factory ? 'Token Factory' : 'Sarvam';
         count += item.count;
-        row('Live ×'+item.count, item.name+' · POST /'+item.path+' via '+route, item.ms+' ms');
+        row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route, item.ms+' ms',
+          {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms});
       }
+      pending.remove();
+      records.delete(pending);
       render();
       return response;
     } catch (error) {
       // A restarted demo has its own list. Only update this run's original row.
-      pending.firstElementChild.textContent = signal.aborted ? 'Stopped' : 'Failed';
-      pending.lastElementChild.textContent = duration();
+      const state = signal.aborted ? 'Stopped' : 'Failed';
+      const requestMs = elapsed();
+      pending.firstElementChild.textContent = state;
+      pending.lastElementChild.textContent = requestMs+' ms';
+      records.set(pending, {state, route, requestMs});
       throw error;
     }
   };

@@ -51,6 +51,15 @@ async function check(browser, width) {
   page.on('request', req => {
     if (new URL(req.url()).pathname === '/api/diagnose') diagnoses++;
   });
+  async function receiptFile() {
+    const [file] = await Promise.all([
+      page.waitForEvent('download', {timeout:5000}),
+      page.click('#downloadReceipt', {timeout:3000})
+    ]);
+    const data = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
+    assert.doesNotMatch(JSON.stringify(data), /httpx|pandas|ModuleNotFoundError|unavailable|नौकरी/);
+    return data;
+  }
   const run = async lang => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -79,6 +88,14 @@ async function check(browser, width) {
     const receipt = await page.innerText('#receiptRows');
     assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
     assert.match(receipt, /15 ms/);
+    assert.match(receipt, /Token Factory/);
+    const snapshot = await receiptFile();
+    assert.equal(snapshot.language, lang);
+    assert.equal(snapshot.confirmedResponses, lang === 'en' ? 1 : 2);
+    const prismRows = snapshot.steps.filter(x => x.model === 'sarvam-prism');
+    assert.deepEqual(prismRows, [{state:'Live', route:'/api/prism/diagnose', service:'Token Factory',
+      model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15}]);
+    assert(!snapshot.steps.some(x => x.state === 'Pending'));
     assert.match(receipt, /Failed/);
     assert.doesNotMatch(receipt, /Pending|Stopped/);
     assert.doesNotMatch(receipt, /httpx|ModuleNotFoundError|unavailable/);
@@ -158,6 +175,9 @@ async function check(browser, width) {
   await started;
   try {
     await page.click('#receiptDetails summary');
+    const waitingReceipt = await receiptFile();
+    assert.equal(waitingReceipt.confirmedResponses, 0);
+    assert.equal(waitingReceipt.steps.at(-1).state, 'Pending');
     assert.match(await page.innerText('#receiptRows'), /Pending\s+\/api\/analyze-document/);
     assert.equal(await page.innerText('#receiptCount'), '0 confirmed live responses');
     await page.click('#edit');
@@ -166,6 +186,10 @@ async function check(browser, width) {
     await page.waitForFunction(() => document.querySelector('#log .hit')?.textContent.includes('pandas'));
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled, null, {timeout:5000});
     assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
+    const interrupted = await receiptFile();
+    assert.equal(interrupted.confirmedResponses, 0);
+    assert.equal(interrupted.steps.at(-1).state, 'Stopped');
+    assert(Number.isInteger(interrupted.steps.at(-1).requestMs));
     const stopped = await page.textContent('#receiptRows');
     assert.match(stopped, /Stopped\/api\/analyze-document\d+ ms/);
     assert.doesNotMatch(stopped, /Pending|pandas|httpx/);

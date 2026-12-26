@@ -40,7 +40,11 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 
 Run moves keyboard focus to the incident. The player and the reviewed script appear above the receipt, log and patch. The pager sample highlights line 8 and displays the reviewed briefing in your selected language before the first demo request returns. Browser rules handle this diagnosis. The translation comparison and speech arrive separately.
 
-Expand **What ran live** under the pager incident. Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
+Expand **What ran live** under the pager incident. Choose **Download receipt (.json)** to save a snapshot at any point. A reviewer can match the model and endpoint to [Token Factory’s API reference](https://docs.sarvam.ai/api/token-factory). Prism and 105B each use that service. Its label adds no extra response to the count.
+
+The file contains the demo language, confirmed response count and step metadata. It omits log lines, request bodies, transcripts, audio and provider output. Pending steps can change after download. Export again to see the result. A receipt is a browser-generated record and has no provider signature.
+
+Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
 
 The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. Custom speech models appear as `custom-tts` to keep local settings private. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
 
