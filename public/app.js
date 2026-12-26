@@ -1548,6 +1548,16 @@ const RECEIPT_ENDPOINTS = new Map([
   ['translate', {service:'Sarvam', models:['mayura:v1', 'sarvam-translate:v1']}],
   ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}]
 ]);
+function tokenCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+function usageLabel(row) {
+  if (row.total_tokens != null) return row.total_tokens + ' tokens';
+  if (row.prompt_tokens != null || row.completion_tokens != null) {
+    return (row.prompt_tokens ?? '—') + ' prompt · ' + (row.completion_tokens ?? '—') + ' completion';
+  }
+  return row.path === 'v2/systemone' || row.path === 'v2/chat/completions' ? 'usage unavailable' : '';
+}
 function providerRows(response) {
   const header = response.headers.get('X-Readback-Calls');
   if (!header) return null;
@@ -1561,7 +1571,14 @@ function providerRows(response) {
         if (!RECEIPT_ENDPOINTS.get(path).models.includes(name) ||
             !Number.isSafeInteger(data?.count) || data.count < 1 ||
             !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
-        rows.push({path, name, count:data.count, ms:data.ms});
+        const tokenFactory = path === 'v2/systemone' || path === 'v2/chat/completions';
+        rows.push({
+          path, name, count:data.count, ms:data.ms,
+          provider: tokenFactory ? 'Sarvam Token Factory' : 'Sarvam',
+          prompt_tokens: tokenFactory ? tokenCount(data.prompt_tokens) : null,
+          completion_tokens: tokenFactory ? tokenCount(data.completion_tokens) : null,
+          total_tokens: tokenFactory ? tokenCount(data.total_tokens) : null
+        });
       }
     }
     return rows;
@@ -1587,7 +1604,10 @@ function startReceipt(signal) {
       steps:Array.from(records.values(), step => ({
         state:step.state, label:step.label ?? null, route:step.route ?? null,
         requestMs:step.requestMs ?? null, service:step.service ?? null, model:step.model ?? null,
-        endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null
+        endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null,
+        provider:step.provider ?? null, latency_ms:step.latency_ms ?? null,
+        prompt_tokens:step.prompt_tokens ?? null, completion_tokens:step.completion_tokens ?? null,
+        total_tokens:step.total_tokens ?? null
       }))};
     downloadText('ci-readback-receipt.json', JSON.stringify(snapshot, null, 2), 'application/json');
   };
@@ -1620,8 +1640,11 @@ function startReceipt(signal) {
       } else for (const item of rows) {
         const {service} = RECEIPT_ENDPOINTS.get(item.path);
         count += item.count;
-        row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route, item.ms+' ms',
-          {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms});
+        const usage = usageLabel(item);
+        row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route + (usage ? ' · '+usage : ''), item.ms+' ms',
+          {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
+           provider:item.provider, latency_ms:item.ms, prompt_tokens:item.prompt_tokens,
+           completion_tokens:item.completion_tokens, total_tokens:item.total_tokens});
       }
       pending.remove();
       records.delete(pending);

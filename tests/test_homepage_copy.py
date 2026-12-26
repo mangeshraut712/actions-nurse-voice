@@ -48,3 +48,5 @@ class HomepageCopyTests(unittest.TestCase):
         for label in ("Run 2:07 AM Live Demo", "What ran live", "हिन्दी"):
             self.assertIn(label, page)
             self.assertIn(label, intro)
+        self.assertIn("60-Second Judge Check", page)
+        self.assertIn("60-Second Judge Check", readme)

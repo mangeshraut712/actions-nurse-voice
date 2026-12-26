@@ -29,10 +29,12 @@ async function check(browser, width) {
   let speech;
   let speechId = 'bulbul:v4-flash';
   const headers = calls => ({'X-Readback-Calls': JSON.stringify(calls)});
+  const prismCalls = usage => ({'v2/systemone':{'sarvam-prism':{count:1,ms:15,...usage}}});
+  const chatCalls = usage => ({'v2/chat/completions':{'sarvam-105b-conversations':{count:1,ms:23,...usage}}});
   await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true, speech_model:'bulbul:v4-flash'}}));
   await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
   await page.route('**/api/prism/diagnose', r => r.fulfill({
-    headers:headers({'v2/systemone':{'sarvam-prism':{count:1,ms:15}}}),json:{
+    headers:headers(prismCalls({prompt_tokens:153, completion_tokens:0, total_tokens:153})),json:{
     mode:'local', root_cause_category:'missing-python-module', confidence:1,
     routing:{mode:'live', choice:'dependencies', confidence:0.9, latency_ms:15}
   }}));
@@ -62,7 +64,8 @@ async function check(browser, width) {
     assert.equal(new Date(data.timestamp).toISOString(), data.timestamp);
     for (const step of data.steps) {
       assert.deepEqual(Object.keys(step).sort(), [
-        'endpoint','label','model','providerMs','requestMs','responses','route','service','state'
+        'completion_tokens','endpoint','label','latency_ms','model','prompt_tokens','provider',
+        'providerMs','requestMs','responses','route','service','state','total_tokens'
       ]);
       if (step.label !== null) {
         assert.equal(step.route, null);
@@ -71,10 +74,12 @@ async function check(browser, width) {
         assert.match(step.route, /^\/api\//);
       }
       if (step.state !== 'Live') {
-        for (const key of ['service','model','endpoint','responses','providerMs']) assert.equal(step[key], null);
+        for (const key of ['service','model','endpoint','responses','providerMs','provider','latency_ms','prompt_tokens','completion_tokens','total_tokens']) {
+          assert.equal(step[key], null);
+        }
       }
     }
-    assert.doesNotMatch(JSON.stringify(data), /httpx|pandas|ModuleNotFoundError|unavailable|नौकरी/);
+    assert.doesNotMatch(JSON.stringify(data), /httpx|pandas|ModuleNotFoundError|unavailable|नौकरी|SARVAM_API_KEY|fixture-key/);
     return data;
   }
   const run = async lang => {
@@ -106,12 +111,14 @@ async function check(browser, width) {
     assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
     assert.match(receipt, /15 ms/);
     assert.match(receipt, /Token Factory/);
+    assert.match(receipt, /153 tokens/);
     const snapshot = await receiptFile();
     assert.equal(snapshot.language, lang);
     assert.equal(snapshot.confirmedResponses, lang === 'en' ? 1 : 2);
     const prismRows = snapshot.steps.filter(x => x.model === 'sarvam-prism');
     assert.deepEqual(prismRows, [{state:'Live', label:null, requestMs:null, route:'/api/prism/diagnose', service:'Token Factory',
-      model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15}]);
+      model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15, provider:'Sarvam Token Factory',
+      latency_ms:15, prompt_tokens:153, completion_tokens:0, total_tokens:153}]);
     assert(!snapshot.steps.some(x => x.state === 'Pending'));
     assert.match(receipt, /Failed/);
     assert.doesNotMatch(receipt, /Pending|Stopped/);
@@ -138,7 +145,7 @@ async function check(browser, width) {
   };
   // One route per Token Factory model. The shared service adds no extra count.
   await page.route('**/api/ask', r => r.fulfill({
-    headers:headers({'v2/chat/completions':{'sarvam-105b-conversations':{count:1,ms:23}}}),
+    headers:headers(chatCalls({prompt_tokens:40, completion_tokens:12, total_tokens:52})),
     json:{answer:'Check httpx',mode:'live'}
   }), {times:1});
   await page.click('[data-demo-lang="en"]');
@@ -148,10 +155,13 @@ async function check(browser, width) {
   const pair = await receiptFile();
   assert.equal(pair.confirmedResponses, 2);
   assert.deepEqual(pair.steps.filter(step => step.service === 'Token Factory')
-    .map(step => [step.model, step.endpoint, step.responses, step.providerMs]), [
-    ['sarvam-prism', '/v2/systemone', 1, 15],
-    ['sarvam-105b-conversations', '/v2/chat/completions', 1, 23]
+    .map(step => [step.model, step.endpoint, step.responses, step.providerMs, step.provider, step.total_tokens]), [
+    ['sarvam-prism', '/v2/systemone', 1, 15, 'Sarvam Token Factory', 153],
+    ['sarvam-105b-conversations', '/v2/chat/completions', 1, 23, 'Sarvam Token Factory', 52]
   ]);
+  assert.match(await page.innerText('#receiptRows'), /52 tokens/);
+  assert.equal(await page.locator('#judgeCheck').count(), 1);
+  assert.match(await page.innerText('#judgeCheck summary'), /60-Second Judge Check/);
   assert.equal(await page.innerText('#receiptCount'), '2 confirmed live responses');
   await run('hi');
   assert(await page.isVisible('#jobTermNotice'));
