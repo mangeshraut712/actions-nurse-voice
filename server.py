@@ -12,6 +12,7 @@ import threading
 import urllib.error
 import urllib.request
 import wave
+from contextvars import ContextVar
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -136,6 +137,42 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# Per-request provider evidence. Only fixed endpoint/model pairs and numbers
+# may cross the response header boundary. Never include request or response text.
+_receipt = ContextVar("provider_receipt", default=None)
+RECEIPT_MODELS = {
+    "v2/systemone": ("sarvam-prism",),
+    "v2/chat/completions": ("sarvam-105b-conversations",),
+    "translate": ("mayura:v1", "sarvam-translate:v1"),
+    "text-to-speech": tuple(DEFAULT_SPEAKERS),
+}
+
+
+def record_response(path, model, started):
+    calls = _receipt.get()
+    if calls is None or model not in RECEIPT_MODELS.get(path, ()):
+        return
+    row = calls.setdefault(path, {}).setdefault(model, {"count": 0, "ms": 0})
+    row["count"] += 1
+    row["ms"] += elapsed_ms(started)
+
+
+def dispatch_with_receipt(route, data):
+    path = canonical_route(route)
+    if not isinstance(data, dict) or path not in {
+        "/diagnose", "/analyze-document", "/prism/diagnose", "/ask", "/translate",
+        "/speak", "/voice-agent/turn", "/content-studio/brief", "/cowork",
+    } or (path == "/analyze-document" and data.get("encoding") != "text"):
+        return dispatch(route, data), None
+    calls = {}
+    token = _receipt.set(calls)
+    try:
+        result = dispatch(route, data)
+        return result, json.dumps(calls, separators=(",", ":"))
+    finally:
+        _receipt.reset(token)
+
+
 @lru_cache(maxsize=50)
 def synthesize(kind, lang):
     key, config = settings()
@@ -148,6 +185,7 @@ def speak_text(text, lang, key, config):
     req = urllib.request.Request("https://api.sarvam.ai/text-to-speech",
                                  json.dumps(payload).encode(),
                                  {"Content-Type": "application/json", "api-subscription-key": key})
+    started = time.monotonic()
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=90) as res:
             obj = json.loads(res.read(8_000_000))
@@ -156,6 +194,7 @@ def speak_text(text, lang, key, config):
             frames = wav.getnframes()
             if frames < wav.getframerate() // 3 or len(wav.readframes(frames)) != frames * wav.getsampwidth() * wav.getnchannels():
                 raise VoiceError("audio")
+        record_response("text-to-speech", config["model"], started)
         return clip
     except urllib.error.HTTPError as error:
         raise VoiceError({401: "auth", 403: "access", 402: "balance", 429: "limit",
@@ -176,10 +215,14 @@ def request_json(path, body, content_type, method="POST", timeout=45, limit=2560
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request("https://api.sarvam.ai/" + path, body, headers, method=method)
+    started = time.monotonic()
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
             raw = response.read(limit)
-            return json.loads(raw) if raw else {}
+            result = json.loads(raw) if raw else {}
+            if raw and path in RECEIPT_MODELS and _receipt.get() is not None:
+                record_response(path, json.loads(body)["model"], started)
+            return result
     except urllib.error.HTTPError as exc:
         raise VoiceError({401: "auth", 402: "balance", 403: "access",
                           429: "limit"}.get(exc.code, "service")) from None
@@ -1509,7 +1552,9 @@ def status_payload():
     return {"configured": ready, "speech_model": speech_model, "live": True, "keyed": live_key,
             "languages": list(LANG_KEYS), "mode": "live" if live_key else "offline",
             "vercel": bool(os.getenv("VERCEL")),
-            "products": list(PRODUCTS), "product_count": len(PRODUCTS)}
+            "products": list(PRODUCTS), "product_count": len(PRODUCTS),
+            "capability_label_count": len(PRODUCTS),
+            "product_count_meaning": "UI capability labels, including local workflows. See each run for live calls."}
 
 
 def eval_summary():
@@ -1742,11 +1787,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send_data(self, value, status=200, mime="application/json", csp=None):
+    def send_data(self, value, status=200, mime="application/json", csp=None, receipt=None):
         body = value if isinstance(value, bytes) else json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
+        if receipt is not None:
+            self.send_header("X-Readback-Calls", receipt)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", csp or "default-src 'self'; img-src 'self' data:; media-src blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1798,14 +1845,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data({"error": "request body exceeds the allowed size"}, 400)
             if self.headers.get_content_type() != "application/json":
                 return self.send_data({"error": "Content-Type must be application/json"}, 400)
-            result = dispatch(self.path, json.loads(self.rfile.read(size)))
+            result, receipt = dispatch_with_receipt(self.path, json.loads(self.rfile.read(size)))
         except json.JSONDecodeError:
             return self.send_data({"error": "request body must be valid JSON"}, 400)
         except (ValueError, TypeError, RecursionError) as exc:
             return self.send_data({"error": request_error_message(exc)}, 400)
         except VoiceError as exc:
             return self.send_data({"error": str(exc)}, 503)
-        self.send_data(result, mime="audio/wav" if isinstance(result, bytes) else "application/json")
+        self.send_data(result, receipt=receipt, mime="audio/wav" if isinstance(result, bytes) else "application/json")
 
 
 if __name__ == "__main__":

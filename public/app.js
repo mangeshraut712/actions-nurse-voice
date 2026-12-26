@@ -1513,11 +1513,85 @@ async function playDemoAudio(blobOrUrl) {
   try { await player.play(); $('demoPlay').textContent = 'Ⅱ'; }
   catch { $('pagerDemoNotice').textContent = 'Press play to hear the Bulbul readback.'; }
 }
+// The pager receipt is scoped to one demo. It never stores the request body.
+const RECEIPT_ENDPOINTS = new Map([
+  ['v2/systemone', ['sarvam-prism']],
+  ['v2/chat/completions', ['sarvam-105b-conversations']],
+  ['translate', ['mayura:v1', 'sarvam-translate:v1']],
+  ['text-to-speech', ['bulbul:v4-flash', 'bulbul:v3']]
+]);
+function providerRows(response) {
+  const header = response.headers.get('X-Readback-Calls');
+  if (!header) return null;
+  const rows = [];
+  try {
+    const calls = JSON.parse(header);
+    if (!calls || Array.isArray(calls) || typeof calls !== 'object') return null;
+    for (const [path, models] of Object.entries(calls)) {
+      if (!RECEIPT_ENDPOINTS.has(path) || !models || Array.isArray(models) || typeof models !== 'object' || !Object.keys(models).length) return null;
+      for (const [name, data] of Object.entries(models)) {
+        if (!RECEIPT_ENDPOINTS.get(path).includes(name) ||
+            !Number.isSafeInteger(data?.count) || data.count < 1 ||
+            !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
+        rows.push({path, name, count:data.count, ms:data.ms});
+      }
+    }
+    return rows;
+  } catch { return null; }
+}
+
+function startReceipt(signal) {
+  const list = $('receiptRows');
+  list.replaceChildren();
+  $('receiptDetails').open = false;
+  const masked = redactHandoff(PAGER_LOG) !== PAGER_LOG;
+  $('receiptPrivacy').textContent = 'Sample redaction check · ' +
+    (masked ? 'matches detected' : 'no matching secrets') + ' · Receipt excludes log and response text.';
+  let count = 0;
+  const render = () => {
+    $('receiptCount').textContent = count + ' confirmed live ' + (count === 1 ? 'response' : 'responses');
+  };
+  render();
+  function row(state, label, duration) {
+    const li = document.createElement('li');
+    for (const value of [state, label, duration]) {
+      const span = document.createElement('span');
+      span.textContent = value;
+      li.append(span);
+    }
+    list.append(li);
+  }
+  row('Skipped', 'Microphone and dictation · text input', '—');
+  if (!live) row('Offline', 'Browser rules and local briefing', '—');
+  if (demoLang === 'en') row('Skipped', 'Briefing translation · English', '—');
+  return async (route, body) => {
+    const started = performance.now();
+    const duration = () => Math.round(performance.now()-started)+' ms';
+    try {
+      const response = await demoFetch(route, body, signal);
+      if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      const rows = providerRows(response);
+      if (!rows) row('Unverified', route, duration());
+      else if (!rows.length) row(route === '/api/speak' ? 'Cached' : 'Offline', route, duration());
+      else for (const item of rows) {
+        count += item.count;
+        row('Live ×'+item.count, item.name+' · POST /'+item.path+' via '+route, item.ms+' ms');
+      }
+      render();
+      return response;
+    } catch (error) {
+      if (!signal.aborted) row('Failed', route, duration());
+      throw error;
+    }
+  };
+}
+
 async function runPagerDemo() {
   if (!$('runPagerDemo')) return;
   demoAbort?.abort();
   demoAbort = new AbortController();
   const signal = demoAbort.signal;
+  const requestStep = startReceipt(signal);
   const button = $('runPagerDemo');
   button.disabled = true;
   const selectors = document.querySelectorAll('#demoLangs button, #languages button');
@@ -1567,7 +1641,7 @@ async function runPagerDemo() {
     let diagnosis = result;
     if (live) {
       try {
-        const diagnosed = await timed('diagnose', () => demoFetch('/api/diagnose', {log: PAGER_LOG, lang: demoLang}, signal).then(r => r.json()));
+        const diagnosed = await timed('diagnose', () => requestStep('/api/diagnose', {log: PAGER_LOG, lang: demoLang}).then(r => r.json()));
         diagnosis = diagnosed.value;
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
@@ -1577,7 +1651,7 @@ async function runPagerDemo() {
     let parsed = {value:null, ms:0};
     if (live) {
       try {
-        parsed = await timed('document-ai', () => demoFetch('/api/analyze-document', {filename:'pager-2-07.log', content:PAGER_LOG, encoding:'text', lang: demoLang}, signal).then(r => r.json()));
+        parsed = await timed('document-ai', () => requestStep('/api/analyze-document', {filename:'pager-2-07.log', content:PAGER_LOG, encoding:'text', lang: demoLang}).then(r => r.json()));
         pulseProduct('document-ai', parsed.ms, parsed.value?.source === 'document-ai' ? 'live' : 'local');
         if (!parsed.value) liveFallbacks += 1;
       } catch (error) {
@@ -1602,7 +1676,7 @@ async function runPagerDemo() {
     }
     if (live) {
       try {
-        const prism = await timed('prism', () => demoFetch('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang}, signal).then(r => r.json()));
+        const prism = await timed('prism', () => requestStep('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang}).then(r => r.json()));
         showPrismEvidence(prism.value);
         if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
         $('prismPlan').value = JSON.stringify(prism.value, null, 2);
@@ -1621,7 +1695,7 @@ async function runPagerDemo() {
     }
     if (live && keyedLive && diagnosis?.kind && diagnosis.kind !== 'unknown') {
       try {
-        const asked = await timed('ask', () => demoFetch('/api/ask', {kind: diagnosis.kind, lang: demoLang, question: 'What should I check first?', previous: null}, signal).then(r => r.json()));
+        const asked = await timed('ask', () => requestStep('/api/ask', {kind: diagnosis.kind, lang: demoLang, question: 'What should I check first?', previous: null}).then(r => r.json()));
         pulseProduct('sarvam-105b', asked.ms, 'live');
         pulseProduct('token-factory', null, 'live');
         recordModelCall('sarvam-105b-conversations', asked.ms, 'LIVE');
@@ -1634,7 +1708,7 @@ async function runPagerDemo() {
     if (demoLang !== 'en') {
       if (live) {
         try {
-          const translated = await timed('translate', () => demoFetch('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}, signal).then(r => r.json()));
+          const translated = await timed('translate', () => requestStep('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}).then(r => r.json()));
           const translation = translated.value?.translated_text;
           if (typeof translation !== 'string' || !/\bhttpx\b/.test(translation)) throw Error('Missing identifier');
           $('pagerTranslation').textContent = translation;
@@ -1655,13 +1729,17 @@ async function runPagerDemo() {
     let played = false;
     if (live) {
       try {
-        const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
+        const spokenRes = await timed('speak', () => requestStep('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}));
         const blob = await spokenRes.value.blob();
         if (!blob.size || !blob.type.startsWith('audio/')) throw Error('Invalid speech response');
-        pulseProduct('bulbul', spokenRes.ms, 'live');
-        recordModelCall(speechModel, spokenRes.ms, 'LIVE');
+        const speechCalls = providerRows(spokenRes.value);
+        const speechMode = speechCalls === null ? 'unverified' :
+          (speechCalls.some(call => call.path === 'text-to-speech') ? 'live' : 'cached');
+        pulseProduct('bulbul', spokenRes.ms, speechMode);
+        if (speechMode === 'live') recordModelCall(speechModel, spokenRes.ms, 'LIVE');
+        else recordModelCall(speechModel, spokenRes.ms, 'OFFLINE');
         await playDemoAudio(URL.createObjectURL(blob));
-        $('readbackSource').textContent = 'Bulbul · live speech from this script';
+        $('readbackSource').textContent = 'Bulbul · '+speechMode+' speech from this script';
         played = true;
       } catch {
         liveFallbacks += 1;
@@ -1681,7 +1759,7 @@ async function runPagerDemo() {
     }
     if (live) {
       try {
-        const agent = await timed('agent', () => demoFetch('/api/voice-agent/turn', {lang: demoLang, kind: diagnosis?.kind || 'python', question: 'What should I check first?'}, signal).then(r => r.json()));
+        const agent = await timed('agent', () => requestStep('/api/voice-agent/turn', {lang: demoLang, kind: diagnosis?.kind || 'python', question: 'What should I check first?'}).then(r => r.json()));
         const agentMode = agent.value.mode === 'live' ? 'live' : 'fallback';
         if (agentMode !== 'live') liveFallbacks += 1;
         pulseProduct('voice-agents', agent.ms, agentMode);
@@ -1697,7 +1775,7 @@ async function runPagerDemo() {
         pulseProduct('voice-agents', null, 'fallback');
       }
       try {
-        const studio = await timed('studio', () => demoFetch('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}, signal).then(r => r.json()));
+        const studio = await timed('studio', () => requestStep('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}).then(r => r.json()));
         pulseProduct('content-studio', studio.ms, studio.value.mode);
         applyStudioBrief(studio.value);
       } catch {
@@ -1706,7 +1784,7 @@ async function runPagerDemo() {
         pulseProduct('content-studio', null, 'fallback');
       }
       try {
-        const cowork = await timed('cowork', () => demoFetch('/api/cowork', {log:PAGER_LOG, lang:demoLang, owner:'on-call', severity:'high', collaborators:['Asha','Ravi']}, signal).then(r => r.json()));
+        const cowork = await timed('cowork', () => requestStep('/api/cowork', {log:PAGER_LOG, lang:demoLang, owner:'on-call', severity:'high', collaborators:['Asha','Ravi']}).then(r => r.json()));
         renderCowork(cowork.value);
         const coworkMode = cowork.value.mode === 'live' ? 'live' : 'fallback';
         if (coworkMode !== 'live') liveFallbacks += 1;
