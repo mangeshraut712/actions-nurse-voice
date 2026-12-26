@@ -1,8 +1,15 @@
 # Actions Nurse Voice · CI Readback
 
-Ask why a build failed in 10 Indian languages. Actions Nurse finds the first matching line locally. Sarvam transcribes, translates, transliterates, triages, and reads the answer aloud.
+A build fails while you’re on call. CI Readback finds the first matching error locally and gives you a briefing in English and 9 Indian languages. The highlighted log line keeps the package name searchable.
 
 **Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
+
+**Try the incident on your phone**
+
+1. Choose **हिन्दी** and tap **Run 2:07 AM Live Demo**. The reviewed Hindi script appears while the network requests run.
+2. Find `httpx` on line 8. Compare the reviewed wording with the translation when available. In CI, a “job” is a task in a build, so the script uses जॉब to avoid suggesting employment.
+3. Open **What ran live**. A pending step shows its route. Editing the log marks the interrupted request as stopped. Check whether the translation and Bulbul audio succeeded. A reviewed script can appear with zero live responses. The typed demo skips the microphone.
+
 
 **[Watch a 15-second Marathi briefing](briefing-mr.mp4)**. In this earlier recording under the Actions Nurse Voice name, line 7 shows the missing Python module. Watch the language switch and listen for the next checks while the traceback stays visible.
 

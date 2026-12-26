@@ -80,6 +80,7 @@ async function check(browser, width) {
     assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
     assert.match(receipt, /15 ms/);
     assert.match(receipt, /Failed/);
+    assert.doesNotMatch(receipt, /Pending|Stopped/);
     assert.doesNotMatch(receipt, /httpx|ModuleNotFoundError|unavailable/);
     assert.match(await page.innerText('#receiptPrivacy'), /redaction check/);
     assert.equal(await page.innerText('#receiptCount'), lang === 'en' ?
@@ -156,12 +157,19 @@ async function check(browser, width) {
   await page.click('#runPagerDemo');
   await started;
   try {
+    await page.click('#receiptDetails summary');
+    assert.match(await page.innerText('#receiptRows'), /Pending\s+\/api\/analyze-document/);
+    assert.equal(await page.innerText('#receiptCount'), '0 confirmed live responses');
     await page.click('#edit');
     await page.fill('#raw', "ModuleNotFoundError: No module named 'pandas'");
     await page.click('#run');
     await page.waitForFunction(() => document.querySelector('#log .hit')?.textContent.includes('pandas'));
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled, null, {timeout:5000});
     assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
+    const stopped = await page.textContent('#receiptRows');
+    assert.match(stopped, /Stopped\/api\/analyze-document\d+ ms/);
+    assert.doesNotMatch(stopped, /Pending|pandas|httpx/);
+    assert.equal(await page.textContent('#receiptCount'), '0 confirmed live responses');
     assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
     assert.doesNotMatch(await page.innerText('#script'), /httpx/);
   } finally { releasePending(); }

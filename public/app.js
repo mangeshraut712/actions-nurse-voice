@@ -1588,6 +1588,7 @@ function startReceipt(signal) {
       li.append(span);
     }
     list.append(li);
+    return li;
   }
   row('Skipped', 'Microphone and dictation · text input', '—');
   row('Offline', 'Browser rules and reviewed briefing', '—');
@@ -1595,10 +1596,12 @@ function startReceipt(signal) {
   return async (route, body) => {
     const started = performance.now();
     const duration = () => Math.round(performance.now()-started)+' ms';
+    const pending = row('Pending', route, '…');
     try {
       const response = await demoFetch(route, body, signal);
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       const rows = providerRows(response);
+      pending.remove();
       if (!rows) row('Unverified', route, duration());
       else if (!rows.length) row(route === '/api/speak' ? 'Cached' : 'Offline', route, duration());
       else for (const item of rows) {
@@ -1608,7 +1611,9 @@ function startReceipt(signal) {
       render();
       return response;
     } catch (error) {
-      if (!signal.aborted) row('Failed', route, duration());
+      // A restarted demo has its own list. Only update this run's original row.
+      pending.firstElementChild.textContent = signal.aborted ? 'Stopped' : 'Failed';
+      pending.lastElementChild.textContent = duration();
       throw error;
     }
   };

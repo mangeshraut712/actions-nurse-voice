@@ -38,3 +38,13 @@ class HomepageCopyTests(unittest.TestCase):
                 self.assertNotIn("10 Indian languages", html)
                 self.assertNotIn("10 Indic languages", html)
                 self.assertIn("10 languages · 251/251 offline checks", html)
+
+    def test_readme_matches_the_demo(self):
+        readme = (ROOT / "README.md").read_text()
+        intro = readme.split("## ", 1)[0]
+        self.assertIn(f"English and {len(INDIAN_LOCALES)} Indian languages", intro)
+        self.assertNotIn("10 Indian languages", readme)
+        page = HOMEPAGES[0].read_text()
+        for label in ("Run 2:07 AM Live Demo", "What ran live", "हिन्दी"):
+            self.assertIn(label, page)
+            self.assertIn(label, intro)
