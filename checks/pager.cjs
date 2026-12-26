@@ -57,6 +57,23 @@ async function check(browser, width) {
       page.click('#downloadReceipt', {timeout:3000})
     ]);
     const data = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
+    assert.deepEqual(Object.keys(data).sort(), ['confirmedResponses','language','schema','steps','timestamp']);
+    assert.equal(data.schema, 'ci-readback/1');
+    assert.equal(new Date(data.timestamp).toISOString(), data.timestamp);
+    for (const step of data.steps) {
+      assert.deepEqual(Object.keys(step).sort(), [
+        'endpoint','label','model','providerMs','requestMs','responses','route','service','state'
+      ]);
+      if (step.label !== null) {
+        assert.equal(step.route, null);
+        assert.equal(step.requestMs, null);
+      } else {
+        assert.match(step.route, /^\/api\//);
+      }
+      if (step.state !== 'Live') {
+        for (const key of ['service','model','endpoint','responses','providerMs']) assert.equal(step[key], null);
+      }
+    }
     assert.doesNotMatch(JSON.stringify(data), /httpx|pandas|ModuleNotFoundError|unavailable|नौकरी/);
     return data;
   }
@@ -93,7 +110,7 @@ async function check(browser, width) {
     assert.equal(snapshot.language, lang);
     assert.equal(snapshot.confirmedResponses, lang === 'en' ? 1 : 2);
     const prismRows = snapshot.steps.filter(x => x.model === 'sarvam-prism');
-    assert.deepEqual(prismRows, [{state:'Live', route:'/api/prism/diagnose', service:'Token Factory',
+    assert.deepEqual(prismRows, [{state:'Live', label:null, requestMs:null, route:'/api/prism/diagnose', service:'Token Factory',
       model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15}]);
     assert(!snapshot.steps.some(x => x.state === 'Pending'));
     assert.match(receipt, /Failed/);

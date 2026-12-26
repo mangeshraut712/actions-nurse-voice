@@ -1543,10 +1543,10 @@ async function playDemoAudio(blobOrUrl, signal) {
 }
 // The pager receipt is scoped to one demo. It never stores the request body.
 const RECEIPT_ENDPOINTS = new Map([
-  ['v2/systemone', ['sarvam-prism']],
-  ['v2/chat/completions', ['sarvam-105b-conversations']],
-  ['translate', ['mayura:v1', 'sarvam-translate:v1']],
-  ['text-to-speech', ['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']]
+  ['v2/systemone', {service:'Token Factory', models:['sarvam-prism']}],
+  ['v2/chat/completions', {service:'Token Factory', models:['sarvam-105b-conversations']}],
+  ['translate', {service:'Sarvam', models:['mayura:v1', 'sarvam-translate:v1']}],
+  ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}]
 ]);
 function providerRows(response) {
   const header = response.headers.get('X-Readback-Calls');
@@ -1558,7 +1558,7 @@ function providerRows(response) {
     for (const [path, models] of Object.entries(calls)) {
       if (!RECEIPT_ENDPOINTS.has(path) || !models || Array.isArray(models) || typeof models !== 'object' || !Object.keys(models).length) return null;
       for (const [name, data] of Object.entries(models)) {
-        if (!RECEIPT_ENDPOINTS.get(path).includes(name) ||
+        if (!RECEIPT_ENDPOINTS.get(path).models.includes(name) ||
             !Number.isSafeInteger(data?.count) || data.count < 1 ||
             !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
         rows.push({path, name, count:data.count, ms:data.ms});
@@ -1583,8 +1583,12 @@ function startReceipt(signal) {
   const language = demoLang;
   const records = new Map();
   $('downloadReceipt').onclick = () => {
-    const snapshot = {schema:'ci-readback/1', language, confirmedResponses:count,
-      steps:Array.from(records.values())};
+    const snapshot = {schema:'ci-readback/1', timestamp:new Date().toISOString(), language, confirmedResponses:count,
+      steps:Array.from(records.values(), step => ({
+        state:step.state, label:step.label ?? null, route:step.route ?? null,
+        requestMs:step.requestMs ?? null, service:step.service ?? null, model:step.model ?? null,
+        endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null
+      }))};
     downloadText('ci-readback-receipt.json', JSON.stringify(snapshot, null, 2), 'application/json');
   };
   function row(state, label, duration, detail = {label}) {
@@ -1614,8 +1618,7 @@ function startReceipt(signal) {
         const requestMs = elapsed();
         row(state, route, requestMs+' ms', {route, requestMs});
       } else for (const item of rows) {
-        const factory = ['v2/systemone', 'v2/chat/completions'].includes(item.path);
-        const service = factory ? 'Token Factory' : 'Sarvam';
+        const {service} = RECEIPT_ENDPOINTS.get(item.path);
         count += item.count;
         row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route, item.ms+' ms',
           {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms});

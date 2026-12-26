@@ -42,7 +42,7 @@ Run moves keyboard focus to the incident. The player and the reviewed script app
 
 Expand **What ran live** under the pager incident. Choose **Download receipt (.json)** to save a snapshot at any point. A reviewer can match the model and endpoint to [Token Factory’s API reference](https://docs.sarvam.ai/api/token-factory). Prism and 105B each use that service. Its label adds no extra response to the count.
 
-The file contains the demo language, confirmed response count and step metadata. It omits log lines, request bodies, transcripts, audio and provider output. Pending steps can change after download. Export again to see the result. A receipt is a browser-generated record and has no provider signature.
+The `ci-readback/1` file contains the browser’s UTC export time (`timestamp`), demo language, confirmed response count and step metadata. Each step has the same fields. A `null` value means unavailable or inapplicable. For example, a pending request has no elapsed time yet, and a local step has no provider model. It omits log lines, request bodies, transcripts, audio and provider output. Pending steps can change after download. Export again to see the result. A receipt is a browser-generated record and has no provider signature.
 
 Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
 
