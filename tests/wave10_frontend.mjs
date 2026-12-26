@@ -31,7 +31,9 @@ assert(app.includes("provider:step.provider ?? null"), 'download receipt must ex
 assert(app.includes("latency_ms:step.latency_ms ?? null"), 'download receipt must export latency_ms');
 assert(app.includes('Sarvam Token Factory'), 'Token Factory provider attribution missing');
 assert(readme.includes('https://docs.sarvam.ai/api/token-factory'), 'Token Factory docs link missing');
-assert(readme.includes('Voice Agents, Content Studio and Cowork are local workflows'), 'workflow disclosure missing');
+assert(readme.includes('gemma4'), 'Token Factory open-weight model missing');
+assert(readme.includes('GET /voices'), 'Content Studio voices endpoint missing');
+assert(readme.includes('chat.sarvamclaw.sarvam.ai/v2/agents'), 'Managed Agents endpoint missing');
 assert(!app.includes('SARVAM_API_KEY'), 'frontend must not mention the API key name');
 
 console.log('wave10 frontend checks passed');

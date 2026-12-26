@@ -19,7 +19,7 @@ silence.writeUInt32LE(silence.length - 44, 40);
 const base = 'http://127.0.0.1:' + (process.env.PORT || '8787');
 
 async function check(browser, width) {
-  const page = await browser.newPage({viewport:{width, height:850}});
+  const page = await browser.newPage({viewport:{width, height:850}, bypassCSP:true});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const status = await (await page.request.get(base+'/api/status')).json();

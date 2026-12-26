@@ -33,6 +33,12 @@ def assert_no_placeholders(test, text):
 
 
 class Wave7CoworkReliabilityTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch("server.managed_agents_status", return_value={
+            "managed_agents_connected": False, "managed_agents_count": 0, "managed_agents_mode": "offline"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_split_leaves_for_between_python_identifiers(self):
         parts, held = split_translate_tokens(HANDOFF)
         texts = [chunk.strip() for kind, chunk in parts if kind == "text"]

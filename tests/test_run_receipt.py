@@ -18,6 +18,7 @@ class RunReceiptTests(unittest.TestCase):
             self.assertEqual(status["capability_label_count"], len(status["products"]))
             self.assertEqual(status["product_count"], status["capability_label_count"])
             self.assertIn("UI capability labels", status["product_count_meaning"])
+            self.assertEqual(len(status.get("capabilities") or []), 11)
 
     def test_repeated_calls_aggregate_without_content(self):
         def translate(*_):

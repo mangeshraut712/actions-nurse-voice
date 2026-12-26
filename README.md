@@ -30,10 +30,10 @@ From the checkout, run `python3 checks/verify_offline.py`. The script ignores co
 Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/). Expand **60-Second Judge Check** under the demo controls.
 
 1. Run a sample in English or any of the 9 Indian languages with **Run 2:07 AM Live Demo**.
-2. Open **What ran live**. Inspect Token Factory, Prism, Mayura and Bulbul step evidence. Token Factory rows show `prompt_tokens`, `completion_tokens` and `total_tokens` only when Sarvam returns `usage`. Missing usage stays blank rather than estimated.
+2. Open **What ran live**. Inspect Token Factory (`gemma4` on `POST /v2/chat/completions`), Prism, Voice Agents (`sarvam-105b-conversations`), Content Studio (`GET /voices`), Cowork Managed Agents, Mayura and Bulbul step evidence. Token Factory rows show `prompt_tokens`, `completion_tokens` and `total_tokens` only when Sarvam returns `usage`. Missing usage stays blank rather than estimated.
 3. Export the redacted **Download receipt (.json)** or the **Download .md** handoff. The JSON file omits log lines, request bodies, transcripts, audio, API keys and provider output.
 
-[Token Factory](https://docs.sarvam.ai/api/token-factory) serves 105B through `POST /v2/chat/completions` (`sarvam-105b` / `sarvam-105b-conversations`) and Prism through `POST /v2/systemone` (`sarvam-prism`). CI Readback calls those endpoints from `server.py` `request_json()`. Chat completions report OpenAI-style `usage.prompt_tokens`, `usage.completion_tokens` and `usage.total_tokens`. Prism reports `usage.input_tokens` and `usage.output_tokens`; the receipt maps those to the same three fields and leaves a count `null` when the provider omitted it. Live Token Factory steps also appear on the JSON body as `token_factory` with `provider`, `model`, `endpoint`, `latency_ms` and `usage`. Voice Agents, Content Studio and Cowork are local workflows built on Sarvam APIs. They are not separate hosted Sarvam products.
+[Token Factory](https://docs.sarvam.ai/api/token-factory) serves open-weight models on `POST /v2/chat/completions` (`gemma4`, `glm5.3-flash`, `glm5.3`, `deepseekv4.1-flash-1017`). Live Prism verification defaults to `gemma4` and falls back to `reasoning_content` when a reasoning model leaves `content` null. 105B still uses `sarvam-105b-conversations` on the same chat endpoint, and Prism uses `POST /v2/systemone` (`sarvam-prism`). Chat completions report OpenAI-style `usage.prompt_tokens`, `usage.completion_tokens` and `usage.total_tokens`. Prism reports `usage.input_tokens` and `usage.output_tokens`; the receipt maps those to the same three fields and leaves a count `null` when the provider omitted it. Live Token Factory steps also appear on the JSON body as `token_factory` and `token_usage`. Voice Agents call `sarvam-105b-conversations`. Content Studio lists saved voices with `GET /voices` and can clone with `POST /voices/clone`. Cowork lists deployed Managed Agents with `GET https://chat.sarvamclaw.sarvam.ai/v2/agents`.
 
 ## 90-Second Judge Walkthrough
 
@@ -95,16 +95,16 @@ flowchart TB
   end
   subgraph sarvam [Sarvam APIs and CI Readback workflows]
     P105B["Sarvam 105B · POST /v2/chat/completions · sarvam-105b-conversations"]
-    TokenFactory["Token Factory · model inference"]
+    TokenFactory["Token Factory · POST /v2/chat/completions · gemma4"]
     PrismP["Sarvam Prism · POST /v2/systemone"]
     Saaras["Saaras · POST /speech-to-text · saaras:v4"]
     Bulbul["Bulbul · POST /text-to-speech · bulbul:v4-flash"]
     DictateP["Dictate · Saaras v4 plus speech-to-text-translate"]
     Mayura["Mayura / Sarvam Translate · POST /translate · mayura:v1"]
     DocAI["Document AI · POST /doc-ai/v1/job/parse · sarvam-vision-v1"]
-    VoiceAgents["Voice Agents · Saaras → 105B → Bulbul"]
-    StudioP["Content Studio · Markdown brief plus optional Bulbul WAV"]
-    CoworkP["Cowork · 105B JSON plus Mayura handoff"]
+    VoiceAgents["Voice Agents · POST /v2/chat/completions · sarvam-105b-conversations"]
+    StudioP["Content Studio · GET /voices · POST /voices/clone"]
+    CoworkP["Cowork · GET chat.sarvamclaw.sarvam.ai/v2/agents"]
     SarvamM["sarvam-m · listed in the stress-harness model inventory"]
   end
   UI --> Diagnose
@@ -149,27 +149,27 @@ Prism accepts short and regional codes such as `hi` and `hi-IN` through `POST /a
 
 **What actually runs?** The typed pager demo skips the microphone. Text reports use local parsing. Only PDF uploads use Document AI. English skips translation. The evaluation matrix runs offline. A configured key alone never proves an inference ran.
 
-[Token Factory](https://docs.sarvam.ai/api/token-factory) serves both 105B and [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism). The Prism panel reports a suggested first reviewer and model confidence separately from the local rule score and optional 105B wording. No issue is assigned automatically. When routing fails, the plan asks for human review.
+[Token Factory](https://docs.sarvam.ai/api/token-factory) serves open-weight models such as `gemma4` on `POST /v2/chat/completions`. [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) still routes with `POST /v2/systemone`. The Prism panel reports a suggested first reviewer and model confidence separately from the local rule score and optional 105B wording. No issue is assigned automatically. When routing fails, the plan asks for human review.
 
-Dictate, Voice Agents, Content Studio and Cowork name workflows built here. Their underlying calls are listed below. We do not claim separate hosted applications or independent API calls for those names.
+Dictate remains a CI Readback workflow on Saaras. Voice Agents, Content Studio and Cowork now call the named Sarvam APIs below when `SARVAM_API_KEY` is configured, and they fall back locally when the key is absent.
 
 | Product | What CI Readback uses | App endpoint | Code path | Sarvam endpoint |
 | --- | --- | --- | --- | --- |
-| Sarvam 105B | Follow-up coaching, structured triage and Cowork planning | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose`, `POST /api/cowork` | `server.py` `ask()`, `voice_agent_turn()`, `prism_diagnose()`, `cowork_incident()` | `POST /v2/chat/completions` · `sarvam-105b` / `sarvam-105b-conversations` |
-| Token Factory | Model inference | `POST /api/ask`, `POST /api/prism/diagnose` | `server.py` | `POST /v2/chat/completions` and `POST /v2/systemone` |
+| Sarvam 105B | Follow-up coaching, structured triage and Cowork planning | `POST /api/ask`, `POST /api/prism/diagnose`, `POST /api/cowork` | `server.py` `ask()`, `prism_diagnose()`, `cowork_incident()` | `POST /v2/chat/completions` · `sarvam-105b-conversations` |
+| Token Factory | Open-weight fix verification on the live Prism path | `POST /api/prism/diagnose` | `server.py` `token_factory_complete()`, `prism_diagnose()` | `POST /v2/chat/completions` · `gemma4` (also `glm5.3-flash`, `glm5.3`, `deepseekv4.1-flash-1017`) |
 | Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | `triage.py` `prism_plan()`, `server.py` `prism_diagnose()` | `POST /v2/systemone` for routing, optional 105B localization |
 | Saaras | Speech to text | `POST /api/transcribe` | `server.py` `transcribe()` | `POST /speech-to-text` · `saaras:v4` |
 | Bulbul | Spoken briefings and readback | `POST /api/speak`, `POST /api/listen` | `server.py` `synthesize()`, `speak_text()` | `POST /text-to-speech` · `bulbul:v4-flash` |
 | Dictate | Incident-note dictation | `POST /api/dictate` | `server.py` `dictate()` | Saaras v4 plus `POST /speech-to-text-translate` |
 | Mayura / Sarvam Translate | Briefing translation and Cowork localization of both `handoff_summary` and `escalation_notes` | `POST /api/translate`, `POST /api/cowork` | `server.py` `translate_text()`, `localize_cowork_text()` | `POST /translate` · `mayura:v1` or `sarvam-translate:v1` |
 | Document AI | PDF build-report parse jobs | `POST /api/analyze-document` | `server.py` `parse_pdf()`, `analyze_document()` | `POST /doc-ai/v1/job/parse`, status and results |
-| Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | `server.py` `voice_agent_turn()` | Saaras v4 → 105B Conversations → Bulbul v4-flash |
-| Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | `triage.py` `content_brief()`, `server.py` `studio_brief()` | Local brief plus optional Bulbul WAV |
-| Cowork | Collaborative CI-incident workspace, checklist and team handoff | `POST /api/cowork` | `triage.py` `cowork_workspace()`, `server.py` `cowork_incident()` | Sarvam 105B `POST /v2/chat/completions` plus Mayura `POST /translate` |
+| Voice Agents | Hands-free continuous CI triage | `POST /api/voice-agent/turn` | `server.py` `voice_agent_turn()` | `POST /v2/chat/completions` · `sarvam-105b-conversations`, with Saaras v4 and Bulbul v4-flash when audio is used |
+| Content Studio | Saved-voice listing and cloned-voice readback, plus the local Markdown brief | `GET /api/voices`, `POST /api/voice-clone`, `POST /api/content-studio/brief` | `server.py` `list_studio_voices()`, `clone_studio_voice()`, `studio_brief()` | `GET /voices` · `POST /voices/clone` |
+| Cowork | Collaborative CI-incident workspace plus deployed Managed Agents | `POST /api/cowork` | `triage.py` `cowork_workspace()`, `server.py` `cowork_incident()`, `managed_agents_status()` | `GET https://chat.sarvamclaw.sarvam.ai/v2/agents`, plus 105B and Mayura for the handoff |
 
 Supporting routes used by the same pipeline: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
 
-`GET /api/status` reports `capability_label_count: 11`. The legacy fields `products` and `product_count` describe the same UI labels, including local workflows.
+`GET /api/status` reports `capability_label_count: 11` and a `capabilities` list with the exact Sarvam endpoint for each product. The legacy fields `products` and `product_count` describe the same UI labels.
 
 This inventory is a list of UI labels. It does not measure API calls or leaderboard credit. Check each response and the Field Report for evidence. Use the replay link above without a key. For an independent check, run `python3 -m unittest discover -s tests` followed by `python3 evals/run_eval.py --offline`.
 
@@ -311,10 +311,10 @@ Try `ModuleNotFoundError: No module named 'pandas'`. The highlighted line preser
 | Translate | Briefing, check or reply via Mayura, with technical tokens restored locally | raw log |
 | Dictate | Incident recording via Saaras v4 and speech-to-text-translate | raw log except the already matched evidence line copied into the local note |
 | Ask | Question, generic diagnosis, language and at most the last exchange via Sarvam 105B Conversations | raw log |
-| Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
-| Content Studio | Optional fixed spoken summary to Bulbul | diagnosis, evidence and persona |
-| Prism | Only predefined failure and report categories go to Prism. Optional 105B localization sends a stock briefing and category | raw identifiers in the JSON plan |
-| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
+| Voice-agent turn | Question or reviewed audio, generic diagnosis and session history via Voice Agents `sarvam-105b-conversations` | raw log |
+| Content Studio | Optional Bulbul summary; `GET /voices` lists saved Content Studio voices; `POST /voices/clone` synthesizes with a `voice_id` or reference clip | diagnosis, evidence, persona, and any clip the user chooses to upload |
+| Prism | Only predefined failure and report categories go to Prism. Optional 105B localization sends a stock briefing and category. Token Factory `gemma4` verifies the first fix | raw identifiers in the JSON plan |
+| Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes`. Live Cowork also lists Managed Agents with `GET /v2/agents` | full log; API key |
 | Stress harness | Optional live Mayura translation of a synthetic code-mixed `httpx` failure; secret probe and eval matrix stay local | sentinel secrets; API key |
 | Drop `.log` / `.txt` | nothing | raw log parsed by the app |
 | Drop `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |

@@ -140,11 +140,26 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 # Per-request provider evidence. Only fixed endpoint/model pairs and numbers
 # may cross the response header boundary. Never include request or response text.
 _receipt = ContextVar("provider_receipt", default=None)
+TOKEN_FACTORY_OPEN_MODELS = ("gemma4", "glm5.3-flash", "glm5.3", "deepseekv4.1-flash-1017")
+DEFAULT_TOKEN_FACTORY_MODEL = "gemma4"
+VOICE_AGENT_MODEL = "sarvam-105b-conversations"
+CONTENT_STUDIO_LIST_MODEL = "content-studio"
+CONTENT_STUDIO_CLONE_MODEL = "voice-clone"
+MANAGED_AGENTS_MODEL = "managed-agents"
+MANAGED_AGENTS_URL = "https://chat.sarvamclaw.sarvam.ai/v2/agents"
+MANAGED_AGENTS_TIMEOUT = 4.0
 RECEIPT_MODELS = {
     "v2/systemone": ("sarvam-prism",),
-    "v2/chat/completions": ("sarvam-105b-conversations",),
+    "v2/chat/completions": ("sarvam-105b-conversations", *TOKEN_FACTORY_OPEN_MODELS),
     "translate": ("mayura:v1", "sarvam-translate:v1"),
     "text-to-speech": (*DEFAULT_SPEAKERS, "custom-tts"),
+    "voices": (CONTENT_STUDIO_LIST_MODEL,),
+    "voices/clone": (CONTENT_STUDIO_CLONE_MODEL,),
+    "v2/agents": (MANAGED_AGENTS_MODEL,),
+}
+RECEIPT_METHODS = {
+    "voices": "GET",
+    "v2/agents": "GET",
 }
 TOKEN_FACTORY_PATHS = frozenset({"v2/systemone", "v2/chat/completions"})
 TOKEN_FACTORY_PROVIDER = "Sarvam Token Factory"
@@ -196,12 +211,19 @@ def record_response(path, model, started, usage=None):
     row = calls.setdefault(path, {}).setdefault(model, {"count": 0, "ms": 0})
     row["count"] += 1
     row["ms"] += elapsed_ms(started)
+    method = RECEIPT_METHODS.get(path, "POST")
+    row["endpoint"] = method + " /" + path
+    row["model"] = model
+    row["latency_ms"] = row["ms"]
     if path in TOKEN_FACTORY_PATHS:
         row["provider"] = TOKEN_FACTORY_PROVIDER
-        row["endpoint"] = "POST /" + path
-        row["model"] = model
-        row["latency_ms"] = row["ms"]
         merge_token_counts(row, usage if usage is not None else extract_usage({}, path))
+    elif path == "voices":
+        row["provider"] = "Sarvam Content Studio"
+    elif path == "voices/clone":
+        row["provider"] = "Sarvam Content Studio"
+    elif path == "v2/agents":
+        row["provider"] = "Sarvam Managed Agents"
 
 
 def token_factory_evidence(calls):
@@ -224,11 +246,30 @@ def token_factory_evidence(calls):
     return steps or None
 
 
+def usage_payload(usage):
+    source = usage if isinstance(usage, dict) else {}
+    return {key: token_count(source.get(key)) for key in TOKEN_COUNT_KEYS}
+
+
+def chat_message_text(message):
+    """Prefer visible content; reasoning models may leave content null."""
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    reasoning = message.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning.strip():
+        return reasoning.strip()
+    return ""
+
+
 def dispatch_with_receipt(route, data):
     path = canonical_route(route)
     if not isinstance(data, dict) or path not in {
         "/diagnose", "/analyze-document", "/prism/diagnose", "/ask", "/translate",
         "/speak", "/voice-agent/turn", "/content-studio/brief", "/cowork",
+        "/voices", "/voice-clone",
     } or (path == "/analyze-document" and data.get("encoding") != "text"):
         return dispatch(route, data), None
     calls = {}
@@ -240,6 +281,27 @@ def dispatch_with_receipt(route, data):
             if evidence:
                 result = dict(result)
                 result["token_factory"] = evidence
+                if "token_usage" not in result:
+                    open_weight = next((step for step in evidence
+                                        if step.get("model") in TOKEN_FACTORY_OPEN_MODELS), None)
+                    chosen = open_weight or evidence[0]
+                    result["token_usage"] = {
+                        "model": chosen.get("model"),
+                        **usage_payload(chosen.get("usage")),
+                    }
+        return result, json.dumps(calls, separators=(",", ":"))
+    finally:
+        _receipt.reset(token)
+
+
+def get_with_receipt(route):
+    path = canonical_route(route)
+    if path != "/voices":
+        return dispatch(route, {}), None
+    calls = {}
+    token = _receipt.set(calls)
+    try:
+        result = list_studio_voices()
         return result, json.dumps(calls, separators=(",", ":"))
     finally:
         _receipt.reset(token)
@@ -296,13 +358,291 @@ def request_json(path, body, content_type, method="POST", timeout=45, limit=2560
             raw = response.read(limit)
             result = json.loads(raw) if raw else {}
             if raw and path in RECEIPT_MODELS and _receipt.get() is not None:
-                record_response(path, json.loads(body)["model"], started, extract_usage(result, path))
+                model = None
+                if isinstance(body, (bytes, bytearray)) and content_type == "application/json":
+                    try:
+                        model = json.loads(body).get("model")
+                    except (TypeError, ValueError, AttributeError):
+                        model = None
+                elif path == "voices":
+                    model = CONTENT_STUDIO_LIST_MODEL
+                elif path == "voices/clone":
+                    model = CONTENT_STUDIO_CLONE_MODEL
+                if model:
+                    record_response(path, model, started, extract_usage(result, path))
             return result
     except urllib.error.HTTPError as exc:
         raise VoiceError({401: "auth", 402: "balance", 403: "access",
                           429: "limit"}.get(exc.code, "service")) from None
     except Exception:
         raise VoiceError("service") from None
+
+
+def token_factory_complete(messages, model=None, max_tokens=240, temperature=0.2, timeout=20):
+    """Call a Token Factory open-weight model on POST /v2/chat/completions."""
+    chosen = model or DEFAULT_TOKEN_FACTORY_MODEL
+    if chosen not in TOKEN_FACTORY_OPEN_MODELS:
+        raise ValueError("model must be a Token Factory open-weight id such as gemma4 or glm5.3-flash")
+    if not isinstance(messages, list) or not messages:
+        raise ValueError
+    payload = dict(model=chosen, messages=messages, max_tokens=max_tokens, temperature=temperature)
+    if chosen != "gemma4":
+        payload["reasoning_effort"] = "low"
+    started = time.monotonic()
+    obj = request_json("v2/chat/completions", json.dumps(payload).encode(), "application/json", timeout=timeout)
+    try:
+        text = chat_message_text(obj["choices"][0]["message"])
+    except (TypeError, KeyError, IndexError):
+        raise VoiceError("answer") from None
+    if not text:
+        raise VoiceError("answer")
+    usage = extract_usage(obj, "v2/chat/completions")
+    return {
+        "text": text,
+        "model": chosen,
+        "endpoint": "POST /v2/chat/completions",
+        "latency_ms": elapsed_ms(started),
+        "token_usage": {"model": chosen, **usage_payload(usage)},
+        "usage": usage,
+    }
+
+
+def list_studio_voices():
+    """GET /voices — Content Studio cloned-voice library."""
+    if not keyed():
+        return {"status": "offline", "mode": "offline", "voices": [], "total": 0,
+                "notice": "No Sarvam API key is configured, so Content Studio voices stayed on this device."}
+    started = time.monotonic()
+    try:
+        obj = request_json("voices", None, None, method="GET", timeout=12, limit=256000)
+        data = obj.get("data") if isinstance(obj, dict) else None
+        raw_voices = data.get("voices") if isinstance(data, dict) else None
+        if not isinstance(raw_voices, list):
+            raise VoiceError("service")
+        voices = []
+        for item in raw_voices[:50]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            voices.append({
+                "id": item["id"][:80],
+                "name": str(item.get("name") or "")[:80],
+                "language": str(item.get("language") or "")[:16],
+                "status": str(item.get("status") or "")[:16],
+            })
+        total = data.get("total") if isinstance(data, dict) else None
+        if type(total) is not int or total < 0:
+            total = len(voices)
+        return {"status": "success", "mode": "live", "voices": voices, "total": total,
+                "model": CONTENT_STUDIO_LIST_MODEL, "endpoint": "GET /voices",
+                "latency_ms": elapsed_ms(started)}
+    except VoiceError:
+        return {"status": "fallback", "mode": "offline", "voices": [], "total": 0,
+                "notice": "Content Studio voice listing was unavailable, so the local empty library was used."}
+
+
+def wav_duration_seconds(audio):
+    """Read WAV duration from RIFF chunks, including IEEE-float files."""
+    if len(audio) < 44 or audio[0:4] != b"RIFF" or audio[8:12] != b"WAVE":
+        raise ValueError("ref_audio must be a readable WAV clip")
+    offset = 12
+    byte_rate = None
+    data_size = None
+    while offset + 8 <= len(audio):
+        chunk_id = audio[offset:offset + 4]
+        chunk_size = int.from_bytes(audio[offset + 4:offset + 8], "little")
+        start = offset + 8
+        unknown_length = chunk_size in (0, 0xFFFFFFFF) or start + chunk_size > len(audio)
+        if chunk_id == b"data" and unknown_length:
+            data_size = len(audio) - start
+            break
+        end = start + chunk_size
+        if end > len(audio):
+            break
+        if chunk_id == b"fmt " and chunk_size >= 16:
+            byte_rate = int.from_bytes(audio[start + 8:start + 12], "little")
+        elif chunk_id == b"data":
+            data_size = chunk_size
+        offset = end + (chunk_size & 1)
+    if not byte_rate or data_size is None:
+        raise ValueError("ref_audio must be a readable WAV clip")
+    return data_size / float(byte_rate)
+
+
+MP3_BITRATES = {
+    (3, 3): (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+    (3, 2): (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+    (3, 1): (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    (2, 3): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    (2, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (2, 1): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (0, 3): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    (0, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (0, 1): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+MP3_SAMPLE_RATES = {
+    3: (44100, 48000, 32000),
+    2: (22050, 24000, 16000),
+    0: (11025, 12000, 8000),
+}
+
+
+def mp3_duration_seconds(audio):
+    offset = 0
+    if audio.startswith(b"ID3") and len(audio) >= 10:
+        size = ((audio[6] & 0x7F) << 21) | ((audio[7] & 0x7F) << 14) | ((audio[8] & 0x7F) << 7) | (audio[9] & 0x7F)
+        offset = 10 + size
+    duration = 0.0
+    frames = 0
+    while offset + 4 <= len(audio):
+        header = int.from_bytes(audio[offset:offset + 4], "big")
+        if (header >> 21) != 0x7FF:
+            offset += 1
+            continue
+        version = (header >> 19) & 0x3
+        layer = (header >> 17) & 0x3
+        bitrate_index = (header >> 12) & 0xF
+        rate_index = (header >> 10) & 0x3
+        padding = (header >> 9) & 0x1
+        if version == 1 or layer == 0 or bitrate_index in (0, 15) or rate_index == 3:
+            offset += 1
+            continue
+        bitrate = MP3_BITRATES[(version, layer)][bitrate_index] * 1000
+        sample_rate = MP3_SAMPLE_RATES[version][rate_index]
+        if layer == 3:
+            frame_len = (12 * bitrate // sample_rate + padding) * 4
+            samples = 384
+        elif layer == 2:
+            frame_len = 144 * bitrate // sample_rate + padding
+            samples = 1152
+        else:
+            coeff = 144 if version == 3 else 72
+            frame_len = coeff * bitrate // sample_rate + padding
+            samples = 1152 if version == 3 else 576
+        if frame_len < 4:
+            offset += 1
+            continue
+        duration += samples / float(sample_rate)
+        frames += 1
+        offset += frame_len
+        if duration > 15:
+            return duration
+    if not frames:
+        raise ValueError("ref_audio must be a readable MP3 clip")
+    return duration
+
+
+def reject_long_clip(duration):
+    if duration > 15:
+        raise ValueError("ref_audio must be at most 15 seconds")
+
+
+def decode_clone_audio(encoded):
+    if not isinstance(encoded, str):
+        raise ValueError("ref_audio must be base64 WAV or MP3")
+    audio = base64.b64decode(encoded, validate=True)
+    if len(audio) > 10_000_000 or len(audio) < 44:
+        raise ValueError("ref_audio must be a WAV or MP3 clip of at most 10MB")
+    if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE":
+        reject_long_clip(wav_duration_seconds(audio))
+        return audio, "wav", "audio/wav"
+    if audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0):
+        reject_long_clip(mp3_duration_seconds(audio))
+        return audio, "mp3", "audio/mpeg"
+    raise ValueError("ref_audio must be WAV or MP3")
+
+
+def clone_multipart(fields, audio=None, ext="wav", mime="audio/wav"):
+    boundary = secrets.token_hex(24)
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+             for k, v in fields.items()]
+    body = "".join(parts).encode()
+    if audio is not None:
+        body += (f'--{boundary}\r\nContent-Disposition: form-data; name="ref_audio"; '
+                 f'filename="reference.{ext}"\r\nContent-Type: {mime}\r\n\r\n').encode()
+        body += audio + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    return body, "multipart/form-data; boundary=" + boundary
+
+
+def clone_studio_voice(text, language_code=None, voice_id=None, ref_audio=None):
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError("text is required and must be at most 1000 characters")
+    has_voice = isinstance(voice_id, str) and bool(voice_id.strip())
+    has_ref = isinstance(ref_audio, str) and bool(ref_audio.strip())
+    if has_voice == has_ref:
+        raise ValueError("provide exactly one of voice_id or ref_audio")
+    lang_code = None
+    if language_code not in (None, ""):
+        lang_code = LANGUAGE_CODES.get(short_lang(language_code), language_code)
+        if lang_code not in LANGUAGE_CODES.values():
+            raise ValueError("language_code must be a supported code such as hi-IN")
+    if not keyed():
+        return {"mode": "offline", "audio": None, "audio_b64": None,
+                "notice": "No Sarvam API key is configured, so cloned-voice synthesis stayed offline."}
+    fields = {"text": text.strip()}
+    if lang_code:
+        fields["language_code"] = lang_code
+    audio = ext = mime = None
+    if has_voice:
+        if len(voice_id.strip()) > 80 or not voice_id.strip().isascii():
+            raise ValueError("voice_id must be a saved Content Studio voice id")
+        fields["voice_id"] = voice_id.strip()
+    else:
+        audio, ext, mime = decode_clone_audio(ref_audio)
+    body, content_type = clone_multipart(fields, audio, ext or "wav", mime or "audio/wav")
+    started = time.monotonic()
+    try:
+        obj = request_json("voices/clone", body, content_type, timeout=45, limit=8_000_000)
+        encoded = None
+        if isinstance(obj, dict):
+            encoded = obj.get("audio_b64") or obj.get("audio")
+        if not isinstance(encoded, str) or not encoded:
+            raise VoiceError("audio")
+        clip = base64.b64decode(encoded, validate=True)
+        if len(clip) < 44:
+            raise VoiceError("audio")
+        return {"mode": "live", "audio": encoded, "audio_b64": encoded,
+                "model": CONTENT_STUDIO_CLONE_MODEL, "endpoint": "POST /voices/clone",
+                "latency_ms": elapsed_ms(started),
+                "voice_id": fields.get("voice_id"),
+                "language_code": lang_code}
+    except VoiceError:
+        return {"mode": "offline", "audio": None, "audio_b64": None,
+                "notice": "Cloned-voice synthesis was unavailable, so no audio was returned."}
+
+
+def managed_agents_status():
+    """GET https://chat.sarvamclaw.sarvam.ai/v2/agents with Managed Agents headers."""
+    empty = {"managed_agents_connected": False, "managed_agents_count": 0,
+             "managed_agents_mode": "offline"}
+    if not keyed():
+        return empty
+    started = time.monotonic()
+    try:
+        key = api_key()
+        req = urllib.request.Request(
+            MANAGED_AGENTS_URL, method="GET",
+            headers={"Authorization": "Bearer " + key,
+                     "X-Panja-Origin": "managed_agents",
+                     "Content-Type": "application/json"},
+        )
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=MANAGED_AGENTS_TIMEOUT) as response:
+            raw = response.read(256000)
+            result = json.loads(raw) if raw else {}
+        data = result.get("data") if isinstance(result, dict) else None
+        total = result.get("total") if isinstance(result, dict) else None
+        if type(total) is int and total >= 0:
+            count = total
+        elif isinstance(data, list):
+            count = len(data)
+        else:
+            raise VoiceError("service")
+        record_response("v2/agents", MANAGED_AGENTS_MODEL, started)
+        return {"managed_agents_connected": True, "managed_agents_count": count,
+                "managed_agents_mode": "live",
+                "managed_agents_endpoint": "GET https://chat.sarvamclaw.sarvam.ai/v2/agents"}
+    except Exception:
+        return {**empty, "managed_agents_mode": "fallback"}
 
 
 def decode_audio(encoded):
@@ -1176,16 +1516,20 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
                 messages.append({"role": "user", "content": item["question"]})
                 messages.append({"role": "assistant", "content": item["answer"]})
             messages.append({"role": "user", "content": spoken_question})
-            body = json.dumps(dict(model="sarvam-105b-conversations", messages=messages,
+            body = json.dumps(dict(model=VOICE_AGENT_MODEL, messages=messages,
                                    max_tokens=280, temperature=0.2)).encode()
             obj = request_json("v2/chat/completions", body, "application/json")
             try:
                 raw_answer = obj["choices"][0]["message"]["content"].strip()
             except (TypeError, KeyError, AttributeError, IndexError):
                 raise VoiceError("answer") from None
+            if not raw_answer:
+                raise VoiceError("answer")
             parsed = parse_agent_json(raw_answer) or {"answer": raw_answer[:500], "next_checks": CHECKS["python" if kind == "python-module" else kind][:2]}
             reject_sample_leak(kind, parsed)
-            reply = {**parsed, "kind": kind, "lang": lang, "mode": "live", "turns": len(history) + 1}
+            usage = extract_usage(obj, "v2/chat/completions")
+            reply = {**parsed, "kind": kind, "lang": lang, "mode": "live", "turns": len(history) + 1,
+                     "model": VOICE_AGENT_MODEL, "token_usage": {"model": VOICE_AGENT_MODEL, **usage_payload(usage)}}
         except VoiceError:
             reply = voice_agent_reply(kind, lang, spoken_question, history)
     history = [*history, {"question": spoken_question, "answer": reply["answer"]}][-8:]
@@ -1197,10 +1541,16 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
             agent_sessions.pop(next(iter(agent_sessions)))
         agent_sessions[token] = (now + 600, lang, kind, history)
     audio_b64 = speak_if_ready(reply["answer"], lang) if keyed() else None
-    return {"session": token, "transcript": transcript, "question": spoken_question,
+    payload = {"session": token, "transcript": transcript, "question": spoken_question,
             "answer": reply["answer"], "next_checks": reply["next_checks"],
             "audio": audio_b64, "mode": reply["mode"], "turns": reply["turns"],
-            "cancelled": False, "autoplay": bool(audio_b64)}
+            "cancelled": False, "autoplay": bool(audio_b64),
+            "product": "Voice Agents"}
+    if reply.get("model"):
+        payload["model"] = reply["model"]
+    if reply.get("token_usage"):
+        payload["token_usage"] = reply["token_usage"]
+    return payload
 
 
 def studio_brief(kind, lang, evidence, line, persona, speak):
@@ -1427,6 +1777,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["notice"] = (
             "No Sarvam API key is configured, so Cowork used the reviewed offline handoff."
         )
+        workspace.update(managed_agents_status())
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
         workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
@@ -1534,6 +1885,9 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             "sarvam-105b-conversations" + ("+mayura:v1" if mayura_live else ""),
             latency, True,
         )
+        workspace.update(managed_agents_status())
+        if workspace.get("managed_agents_connected"):
+            workspace["notice"] = (workspace.get("notice") or "") + " Cowork (Managed Agents) listed deployed agents."
         return workspace
     except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
         workspace["mode"] = "offline"
@@ -1542,6 +1896,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["notice"] = (
             "Live handoff generation was unavailable, so the reviewed offline handoff was used."
         )
+        workspace.update(managed_agents_status())
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
         workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
@@ -1586,7 +1941,7 @@ def prism_routing(plan):
     return {**fallback, "mode": "fallback", "latency_ms": elapsed_ms(started)}
 
 
-def prism_diagnose(log, report, lang):
+def prism_diagnose(log, report, lang, model=None):
     if not isinstance(lang, str):
         raise ValueError("lang must be a language code")
     lang = short_lang(lang)
@@ -1624,6 +1979,25 @@ def prism_diagnose(log, report, lang):
                 plan["mode"] = "live"
         except (VoiceError, TypeError, KeyError, IndexError):
             plan["mode"] = "local"
+        factory_model = model or DEFAULT_TOKEN_FACTORY_MODEL
+        if factory_model not in TOKEN_FACTORY_OPEN_MODELS:
+            raise ValueError("model must be a Token Factory open-weight id such as gemma4 or glm5.3-flash")
+        try:
+            verified = token_factory_complete(
+                [{"role": "system", "content":
+                  "You verify a CI fix. Reply with one short English sentence. "
+                  "Keep identifiers such as httpx in Latin script. Never request logs or secrets."},
+                 {"role": "user", "content":
+                  "Category: " + plan["root_cause_category"] + ". First check: "
+                  + ((plan.get("next_checks") or ["Inspect the failing step."])[0])}],
+                model=factory_model, max_tokens=512, temperature=0.2, timeout=12,
+            )
+            reject_sample_leak(speech_kind(plan["kind"], plan["evidence_line"]), verified["text"])
+            plan["token_factory_model"] = verified["model"]
+            plan["token_usage"] = verified["token_usage"]
+            plan["fix_verification"] = verified["text"][:300]
+        except (VoiceError, TypeError, KeyError, IndexError):
+            plan["token_factory_model"] = factory_model
     return plan
 
 
@@ -1650,7 +2024,28 @@ def status_payload():
             "vercel": bool(os.getenv("VERCEL")),
             "products": list(PRODUCTS), "product_count": len(PRODUCTS),
             "capability_label_count": len(PRODUCTS),
-            "product_count_meaning": "UI capability labels, including local workflows. See each run for live calls."}
+            "product_count_meaning": "UI capability labels for the 11 Sarvam products. See each run for live calls.",
+            "capabilities": [
+                {"product": "Sarvam 105B", "endpoint": "POST /v2/chat/completions",
+                 "model": "sarvam-105b-conversations"},
+                {"product": "Token Factory", "endpoint": "POST /v2/chat/completions",
+                 "model": DEFAULT_TOKEN_FACTORY_MODEL, "models": list(TOKEN_FACTORY_OPEN_MODELS)},
+                {"product": "Sarvam Prism", "endpoint": "POST /v2/systemone", "model": "sarvam-prism"},
+                {"product": "Saaras", "endpoint": "POST /speech-to-text", "model": "saaras:v4"},
+                {"product": "Bulbul", "endpoint": "POST /text-to-speech", "model": "bulbul:v4-flash"},
+                {"product": "Dictate", "endpoint": "POST /speech-to-text and POST /speech-to-text-translate",
+                 "model": "saaras:v4"},
+                {"product": "Mayura / Sarvam Translate", "endpoint": "POST /translate", "model": "mayura:v1"},
+                {"product": "Document AI", "endpoint": "POST /doc-ai/v1/job/parse", "model": "sarvam-vision-v1"},
+                {"product": "Voice Agents", "endpoint": "POST /v2/chat/completions",
+                 "model": VOICE_AGENT_MODEL},
+                {"product": "Content Studio", "endpoint": "GET /voices and POST /voices/clone",
+                 "model": CONTENT_STUDIO_LIST_MODEL, "models": [CONTENT_STUDIO_LIST_MODEL, CONTENT_STUDIO_CLONE_MODEL]},
+                {"product": "Cowork", "endpoint": "GET https://chat.sarvamclaw.sarvam.ai/v2/agents",
+                 "model": MANAGED_AGENTS_MODEL,
+                 "also_calls": ["POST /v2/chat/completions · sarvam-105b-conversations",
+                                "POST /translate · mayura:v1"]},
+            ]}
 
 
 def eval_summary():
@@ -1852,8 +2247,15 @@ def dispatch(route, data):
     if route == "/content-studio/brief" and set(data) <= {"kind", "lang", "evidence", "line", "persona", "speak"} and {"kind", "lang"} <= set(data):
         return studio_brief(data["kind"], data["lang"], data.get("evidence"), data.get("line"),
                             data.get("persona", "calm"), bool(data.get("speak")))
-    if route == "/prism/diagnose" and set(data) <= {"log", "report", "lang"} and {"log", "lang"} <= set(data):
-        return prism_diagnose(data["log"], data.get("report"), data["lang"])
+    if route == "/prism/diagnose" and set(data) <= {"log", "report", "lang", "model"} and {"log", "lang"} <= set(data):
+        return prism_diagnose(data["log"], data.get("report"), data["lang"], data.get("model"))
+    if route == "/voices":
+        if data:
+            raise ValueError("voices listing takes an empty JSON object")
+        return list_studio_voices()
+    if route == "/voice-clone" and set(data) <= {"text", "language_code", "voice_id", "ref_audio", "lang"} and "text" in data:
+        return clone_studio_voice(data["text"], data.get("language_code") or data.get("lang"),
+                                  data.get("voice_id"), data.get("ref_audio"))
     if route == "/cowork":
         allowed = {"log", "text", "lang", "owner", "severity", "collaborators"}
         if set(data) - allowed:
@@ -1911,6 +2313,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(eval_summary())
         if self.path in ("/copybook", "/api/copybook"):
             return self.send_data(public_copy())
+        if self.path in ("/voices", "/api/voices"):
+            try:
+                result, receipt = get_with_receipt(self.path)
+            except VoiceError as exc:
+                return self.send_data({"error": str(exc)}, 503)
+            return self.send_data(result, receipt=receipt)
         files = {"/": ("index.html", "text/html; charset=utf-8"),
                  "/index.html": ("index.html", "text/html; charset=utf-8"),
                  "/app.js": ("app.js", "text/javascript"),
@@ -1932,9 +2340,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             route = canonical_route(self.path)
-            limit = 2700000 if route in ("/transcribe", "/dictate", "/analyze-document",
-                                         "/document-ai", "/translate-document",
-                                         "/voice-agent/turn") else 65536
+            limit = 14_000_000 if route == "/voice-clone" else (
+                2700000 if route in ("/transcribe", "/dictate", "/analyze-document",
+                                     "/document-ai", "/translate-document",
+                                     "/voice-agent/turn") else 65536)
             if size <= 0:
                 return self.send_data({"error": "request body is required"}, 400)
             if size > limit:
