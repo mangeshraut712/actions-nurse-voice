@@ -16,8 +16,8 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 
 Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
 
-1. Confirm the header badge reads **Live Sarvam** or **Offline replay**, and the trust bar reads **11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing**.
-2. Press **Run 2:07 AM Live Demo**. Watch the 11-product pipeline light up, keep `httpx` in Latin script, and hear Bulbul when audio is available.
+1. Confirm the header badge reads **Sarvam configured**, **Local server** or **Offline replay**, and the trust bar reads **10 languages · 251/251 offline checks · Live calls labeled per step**.
+2. Press **Run 2:07 AM Live Demo**. Inspect the per-step results, keep `httpx` in Latin script, and hear Bulbul when audio is available.
 3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
 4. Open **Cowork**, keep the Python sample, switch to Hindi, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path, `httpx` stays Latin, and Python failures recommend `pip` / `pytest` commands rather than `package.json`.
 5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v3`, `saaras:v4` and `sarvam-m`.
@@ -58,12 +58,12 @@ flowchart TB
     Dictate["POST /api/dictate"]
     Eval["GET /api/eval-summary · evals/run_eval.py"]
   end
-  subgraph sarvam [Sarvam AI · 11 products]
+  subgraph sarvam [Sarvam APIs and CI Readback workflows]
     P105B["Sarvam 105B · POST /v2/chat/completions · sarvam-105b-conversations"]
-    TokenFactory["Token Factory · offline 251/251 eval matrix"]
-    PrismP["Sarvam Prism · local rules plus optional 105B"]
+    TokenFactory["Token Factory · model inference"]
+    PrismP["Sarvam Prism · POST /v2/systemone"]
     Saaras["Saaras · POST /speech-to-text · saaras:v4"]
-    Bulbul["Bulbul · POST /text-to-speech · bulbul:v3"]
+    Bulbul["Bulbul · POST /text-to-speech · bulbul:v4-flash"]
     DictateP["Dictate · Saaras v4 plus speech-to-text-translate"]
     Mayura["Mayura / Sarvam Translate · POST /translate · mayura:v1"]
     DocAI["Document AI · POST /doc-ai/v1/job/parse · sarvam-vision-v1"]
@@ -89,10 +89,11 @@ flowchart TB
   Transcribe --> Saaras
   Dictate --> DictateP
   DocAIRoute --> DocAI
-  Eval --> TokenFactory
+  Eval --> OfflineChecks[Local test fixtures]
   Stress --> Mayura
-  Stress --> TokenFactory
-  P105B --> SarvamM
+  Stress --> OfflineChecks
+  P105B --> TokenFactory
+  PrismP --> TokenFactory
 ```
 
 ## Beta Testers Track Field Notes
@@ -107,13 +108,19 @@ These are the edge cases this harness actually hit, and the fixes that stayed in
 
 `api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
-## Eleven Sarvam capabilities
+## Eleven Sarvam capabilities and workflow labels
+
+**What actually runs?** The typed pager demo skips the microphone. Text reports use local parsing. Only PDF uploads use Document AI. English skips translation. The evaluation matrix runs offline. A configured key alone never proves an inference ran.
+
+[Token Factory](https://docs.sarvam.ai/api/token-factory) serves both 105B and [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism). The Prism panel reports a suggested first reviewer and model confidence separately from the local rule score and optional 105B wording. No issue is assigned automatically. When routing fails, the plan asks for human review.
+
+Dictate, Voice Agents, Content Studio and Cowork name workflows built here. Their underlying calls are listed below. We do not claim separate hosted applications or independent API calls for those names.
 
 | Product | What CI Readback uses | App endpoint | Code path | Sarvam endpoint |
 | --- | --- | --- | --- | --- |
 | Sarvam 105B | Follow-up coaching, structured triage and Cowork planning | `POST /api/ask`, `POST /api/voice-agent/turn`, `POST /api/prism/diagnose`, `POST /api/cowork` | `server.py` `ask()`, `voice_agent_turn()`, `prism_diagnose()`, `cowork_incident()` | `POST /v2/chat/completions` · `sarvam-105b` / `sarvam-105b-conversations` |
-| Token Factory | 10-language evaluation and token budgets | `GET /api/eval-summary` | `evals/run_eval.py`, `triage.py` `estimate_tokens()` | Offline harness; optional `--live` |
-| Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | `triage.py` `prism_plan()`, `server.py` `prism_diagnose()` | Local rules plus optional 105B localization |
+| Token Factory | Model inference | `POST /api/ask`, `POST /api/prism/diagnose` | `server.py` | `POST /v2/chat/completions` and `POST /v2/systemone` |
+| Sarvam Prism | Multi-artifact remediation plan | `POST /api/prism/diagnose` | `triage.py` `prism_plan()`, `server.py` `prism_diagnose()` | `POST /v2/systemone` for routing, optional 105B localization |
 | Saaras | Speech to text | `POST /api/transcribe` | `server.py` `transcribe()` | `POST /speech-to-text` · `saaras:v4` |
 | Bulbul | Spoken briefings and readback | `POST /api/speak`, `POST /api/listen` | `server.py` `synthesize()`, `speak_text()` | `POST /text-to-speech` · `bulbul:v4-flash` |
 | Dictate | Incident-note dictation | `POST /api/dictate` | `server.py` `dictate()` | Saaras v4 plus `POST /speech-to-text-translate` |
@@ -123,14 +130,11 @@ These are the edge cases this harness actually hit, and the fixes that stayed in
 | Content Studio | Multilingual incident brief and postmortem | `POST /api/content-studio/brief` | `triage.py` `content_brief()`, `server.py` `studio_brief()` | Local brief plus optional Bulbul WAV |
 | Cowork | Collaborative CI-incident workspace, checklist and team handoff | `POST /api/cowork` | `triage.py` `cowork_workspace()`, `server.py` `cowork_incident()` | Sarvam 105B `POST /v2/chat/completions` plus Mayura `POST /translate` |
 
-Supporting routes used by the same 11-product loop: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
+Supporting routes used by the same pipeline: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
 
 `GET /api/status` lists all 11 products in `products` and reports `product_count: 11`.
 
-Each product has two verified paths:
-
-- Live: `SARVAM_API_KEY` is configured, `/api/status` reports `keyed: true`, and the handler calls the official Sarvam endpoint.
-- Replay: no key, or a live call fails. The same function returns the reviewed copybook, local transliteration, Prism JSON, Content Studio Markdown, voice-agent briefing, or Cowork workspace.
+This inventory is a list of UI labels. It does not measure API calls or leaderboard credit. Check each response and the Field Report for evidence. Use the replay link above without a key. For an independent check, run `python3 -m unittest discover -s tests` followed by `python3 evals/run_eval.py --offline`.
 
 ## 10-language coverage
 
@@ -171,8 +175,8 @@ Verified with `python evals/run_eval.py --offline`:
 ## Judge verification on the live site
 
 1. Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
-2. Confirm the header badge reads **Live Sarvam** or **Offline replay**.
-3. Confirm the trust bar reads **11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing**.
+2. Confirm the header badge reads **Sarvam configured**, **Local server** or **Offline replay**.
+3. Confirm the trust bar reads **10 languages · 251/251 offline checks · Live calls labeled per step**.
 4. Click a product in the 11-node pipeline (`Saaras`, `Dictate`, `Document AI`, `Sarvam 105B`, `Token Factory`, `Sarvam Prism`, `Mayura`, `Bulbul`, `Voice Agents`, `Content Studio`, `Cowork`) and read the role, model and endpoint.
 5. Pick a demo language pill, then press **Run 2:07 AM Live Demo**. The pipeline lights up, the failing log and unified diff appear, and Bulbul plays the readback when audio is available.
 6. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
@@ -270,14 +274,14 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Ask | Question, generic diagnosis, language and at most the last exchange via Sarvam 105B Conversations | raw log |
 | Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
 | Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
-| Prism | Log and optional report stay on the local server; optional 105B localization sends the briefing only | raw identifiers in the JSON plan |
+| Prism | Only predefined failure and report categories go to Prism. Optional 105B localization sends a stock briefing and category | raw identifiers in the JSON plan |
 | Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
 | Stress harness | Optional live Mayura translation of a synthetic code-mixed `httpx` failure; secret probe and eval matrix stay local | sentinel secrets; API key |
 | Drop `.log` / `.txt` | nothing | raw log stays on this device for local diagnosis |
 | Drop `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |
-| Token Factory eval | nothing in `--offline` mode | all fixtures |
+| Offline evaluation | nothing in `--offline` mode | all fixtures |
 | Vercel `/api/*` | only the fields required by the chosen action, using the server-side `SARVAM_API_KEY` | API key, raw unused log text |
 
 Calls use your API key and may consume credits. Audio and chat are not written to disk by the running app. Clear chat resets the browser view. The local server keeps up to 32 exchanges in memory. References expire after ten minutes and expired entries are evicted on the next successful question or process restart. Restart to clear memory immediately. Keep this local service off the public network. Document upload and download URLs are accepted only when they stay on `https://api.sarvam.ai/`.

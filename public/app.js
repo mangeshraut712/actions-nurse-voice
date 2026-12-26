@@ -43,13 +43,14 @@ function diagnoseLocal(log) {
   }
   return {kind: 'unknown', line: null};
 }
-const SESSION_MODELS = ['sarvam-105b-conversations', 'mayura:v1', 'bulbul:v3', 'saaras:v4', 'sarvam-m'];
+let speechModel = null;
+const SESSION_MODELS = ['sarvam-prism', 'bulbul:v4-flash', 'sarvam-105b-conversations', 'mayura:v1', 'bulbul:v3', 'saaras:v4', 'sarvam-m'];
 const sessionTelemetry = Object.fromEntries(SESSION_MODELS.map(model => [model, {latency_ms: null, status: 'idle'}]));
 function matrixModel(model) {
   const text = String(model || '');
   if (text.includes('sarvam-105b')) return 'sarvam-105b-conversations';
   if (text.includes('mayura')) return 'mayura:v1';
-  if (text.includes('bulbul')) return 'bulbul:v3';
+  if (text === 'sarvam-prism' || text.startsWith('bulbul:')) return text;
   if (text.includes('saaras')) return 'saaras:v4';
   if (text.includes('sarvam-m')) return 'sarvam-m';
   return null;
@@ -58,7 +59,7 @@ function recordModelCall(model, latency, status) {
   const key = matrixModel(model);
   if (!key || !sessionTelemetry[key]) return;
   sessionTelemetry[key] = {
-    latency_ms: latency != null ? Math.round(latency) : sessionTelemetry[key].latency_ms,
+    latency_ms: latency != null ? Math.round(latency) : null,
     status: status || sessionTelemetry[key].status
   };
   renderFieldReport();
@@ -194,7 +195,7 @@ async function analyze(log) {
     if (id !== version) return;
     renderLog(log, data);
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
-    pulseProduct('prism', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
+
     enableHandoffExport();
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
@@ -288,8 +289,8 @@ play.onclick = async ()=>{
         const speakStarted = performance.now();
         const blob = await (await post('/api/speak',{kind:result.kind,lang})).blob();
         if (version!==id) return;
-        pulseProduct('bulbul');
-        recordModelCall('bulbul:v3', performance.now() - speakStarted, 'LIVE');
+        pulseProduct('bulbul', null, 'live');
+        recordModelCall(speechModel, performance.now() - speakStarted, 'LIVE');
         audio.src = URL.createObjectURL(blob);
       }
     }
@@ -417,7 +418,7 @@ function appendReply(q,data) {
     pauseAll();
     const listenStarted = performance.now();
     const blob=await (await send('/api/listen',{turn:data.turn},signal)).blob();
-    recordModelCall('bulbul:v3', performance.now() - listenStarted, live ? 'LIVE' : 'OFFLINE');
+    recordModelCall(speechModel, performance.now() - listenStarted, live ? 'LIVE' : 'OFFLINE');
     if(signal.aborted)return;
     const player=document.createElement('audio');
     player.controls=true;
@@ -435,7 +436,8 @@ $('ask').onclick=()=>task('Asking Sarvam…',async signal=>{
   const q=question.value.trim();
   const data=await (await send('/api/ask',{kind:result.kind,lang,question:q,previous},signal)).json();
   if(signal.aborted)return;
-  pulseProduct('sarvam-105b');
+  pulseProduct('sarvam-105b', null, 'live');
+  pulseProduct('token-factory', null, 'live');
   previous=data.turn;
   appendReply(q,data);
   question.value='';
@@ -489,7 +491,7 @@ $('upload').onclick=()=>task('Transcribing…',async signal=>{
   });
   const transcribeStarted = performance.now();
   const data=await (await send('/api/transcribe',{lang,audio:encoded},signal)).json();
-  pulseProduct('saaras');
+  pulseProduct('saaras', null, 'live');
   recordModelCall('saaras:v4', performance.now() - transcribeStarted, live ? 'LIVE' : 'OFFLINE');
   if(signal.aborted)return;
   question.value=data.text;
@@ -512,7 +514,7 @@ $('translate').onclick=()=>task('Translating briefing…',async signal=>{
   const target = source === lang ? (lang === 'en' ? 'hi' : 'en') : lang;
   const translateStarted = performance.now();
   const data=await (await send('/api/translate',{text:$('script').textContent,source,target,model:'mayura:v1'},signal)).json();
-  pulseProduct('mayura');
+  pulseProduct('mayura', null, 'live');
   recordModelCall('mayura:v1', data.latency_ms ?? (performance.now() - translateStarted), live ? 'LIVE' : 'OFFLINE');
   if(signal.aborted)return;
   $('script').textContent = data.translated_text;
@@ -620,7 +622,7 @@ $('dictateSend').onclick=()=>task('Transcribing incident note…',async signal=>
     reader.readAsDataURL(dictateClip);
   });
   const data=await (await send('/api/dictate',{audio:encoded,lang,log:currentLog},signal)).json();
-  pulseProduct('dictate');
+  pulseProduct('dictate', null, 'live');
   if(signal.aborted)return;
   $('note').value=data.note;
   discardDictate();
@@ -656,7 +658,7 @@ $('report').onchange=async()=>{
         reader.readAsDataURL(file);
       });
       const data=await (await post('/api/document-ai',{filename:file.name,content:encoded,encoding:'base64',lang})).json();
-      pulseProduct('document-ai');
+      pulseProduct('document-ai', null, data.source === 'document-ai' ? 'live' : 'fallback');
       $('privacyNotice').textContent=data.notice;
       if (data.log) renderLog(data.log, data);
       else $('match').textContent=data.notice;
@@ -720,8 +722,9 @@ async function boot() {
     const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     live = !!status.live && (!!status.keyed || localDocker);
     keyedLive = !!status.keyed;
+    speechModel = status.speech_model || null;
     if ($('modeBadge')) {
-      $('modeBadge').textContent = live ? (status.keyed ? 'Live Sarvam' : 'Live local server') : 'Offline replay';
+      $('modeBadge').textContent = live ? (status.keyed ? 'Sarvam configured' : 'Local server') : 'Offline replay';
       $('modeBadge').classList.toggle('live', live);
       $('modeBadge').classList.toggle('offline', !live);
     }
@@ -975,7 +978,7 @@ function diagnosisHandoffMarkdown() {
   return redactHandoff([
     '# Cowork incident workspace: '+heading,
     '',
-    '- Product: Sarvam Cowork',
+    '- Workflow: CI Readback Cowork',
     '- Language: '+(copy?.languages?.[lang] || lang),
     '- Matched evidence: '+(result.line ? ('Line '+result.line+': '+evidence) : evidence),
     '',
@@ -1076,7 +1079,7 @@ $('agentTurn').onclick = async () => {
     if (data.cancelled) return;
     agentSession = data.session;
     renderAgent(data);
-    pulseProduct('voice-agents');
+    pulseProduct('voice-agents', null, data.mode);
     $('agentListen').disabled = !data.audio && !recordedClip();
     if (data.audio) await playAgentAudio(data.audio);
     else if (!live && recordedClip() && result.kind==='python') {
@@ -1112,7 +1115,7 @@ $('runStudio').onclick = async () => {
       ? await (await post('/api/content-studio/brief',{kind:result.kind, lang, evidence, line:result.line, persona:$('studioPersona').value, speak:$('studioSpeak').checked})).json()
       : localStudio();
     $('studioMarkdown').value = data.markdown;
-    pulseProduct('content-studio');
+    pulseProduct('content-studio', null, data.mode);
     studioFile = data.filename;
     studioAudio = data.audio;
     $('downloadStudio').disabled = false;
@@ -1139,8 +1142,7 @@ $('runPrism').onclick = async () => {
       ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang})).json()
       : localPrism(currentLog, $('prismReport').value);
     $('prismPlan').value = JSON.stringify(data, null, 2);
-    pulseProduct('prism');
-    $('prismNotice').textContent = 'Prism plan · '+data.root_cause_category+' · confidence '+data.confidence;
+    showPrismEvidence(data);
   } catch {
     $('prismNotice').textContent = 'Could not build the remediation plan.';
   }
@@ -1183,7 +1185,7 @@ function localCowork() {
   const roster = collaborators.join(', ') || 'none listed';
   const heading = HEADINGS[kind];
   const escalation = 'Escalate to '+owner+' if the next check does not explain '+heading+'. Severity is '+severity+'. Collaborators: '+roster+'. Keep package names, file paths and error codes in Latin script.';
-  const markdown = ['# Cowork incident workspace: '+heading,'','- Product: Sarvam Cowork','- Language: '+(copy.languages[lang]||lang),
+  const markdown = ['# Cowork incident workspace: '+heading,'','- Workflow: CI Readback Cowork','- Language: '+(copy.languages[lang]||lang),
     '- Owner: '+owner,'- Severity: '+severity,'- Collaborators: '+roster,
     '- Category: '+CATEGORIES[kind],'- Matched evidence: '+(line?('Line '+line+': '+evidence):'No recognized signature.'),
     '','## Team handoff', handoff,'','## Assigned checklist',
@@ -1294,10 +1296,10 @@ if ($('downloadHandoffMd')) $('downloadHandoffMd').onclick = () => downloadHando
 const PIPELINE_PRODUCTS = {
   saaras: {name:'Saaras', role:'Speech to text for spoken CI questions.', model:'saaras:v4 · POST /speech-to-text', endpoint:'POST /api/transcribe'},
   dictate: {name:'Dictate', role:'Turns an incident recording into a GitHub-ready note beside the matched evidence line.', model:'saaras:v4 plus POST /speech-to-text-translate', endpoint:'POST /api/dictate'},
-  'document-ai': {name:'Document AI', role:'Parses uploaded PDF or text build reports before diagnosis.', model:'POST /doc-ai/v1/job/parse', endpoint:'POST /api/analyze-document'},
+  'document-ai': {name:'Document AI', role:'PDFs use Document AI. The app parses text logs without a model.', model:'POST /doc-ai/v1/job/parse', endpoint:'POST /api/analyze-document'},
   'sarvam-105b': {name:'Sarvam 105B', role:'Follow-up coaching, voice-agent triage and Cowork planning.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/ask'},
-  'token-factory': {name:'Token Factory', role:'Runs the 10-language evaluation harness and token budgets.', model:'Offline eval harness · optional live Token Factory checks', endpoint:'GET /api/eval-summary'},
-  prism: {name:'Sarvam Prism', role:'Builds a structured remediation plan from the CI log and optional report.', model:'Local rules plus optional 105B localization', endpoint:'POST /api/prism/diagnose'},
+  'token-factory': {name:'Token Factory', role:'Serves 105B and Prism inference. The evaluation harness is offline.', model:'POST /v2/chat/completions or /v2/systemone', endpoint:'POST /api/ask or /api/prism/diagnose'},
+  prism: {name:'Sarvam Prism', role:'Builds a structured remediation plan from the CI log and optional report.', model:'sarvam-prism · POST /v2/systemone for reviewer routing', endpoint:'POST /api/prism/diagnose'},
   mayura: {name:'Mayura', role:'Translates the briefing while restoring Latin identifiers such as httpx.', model:'mayura:v1 · POST /translate', endpoint:'POST /api/translate'},
   bulbul: {name:'Bulbul', role:'Speaks the briefing and incident readback.', model:'bulbul:v4-flash · POST /text-to-speech', endpoint:'POST /api/speak'},
   'voice-agents': {name:'Voice Agents', role:'Hands-free loop: Saaras → 105B Conversations → Bulbul.', model:'Saaras v4 → 105B Conversations → Bulbul v4-flash', endpoint:'POST /api/voice-agent/turn'},
@@ -1340,17 +1342,24 @@ function pulseProduct(id, latency, mode) {
   const node = pipelineNode(id);
   if (!node) return;
   node.classList.add('lit');
-  const resolved = mode || (keyedLive ? 'live' : (live ? 'local' : 'offline'));
+  const resolved = mode || (live ? 'local' : 'offline');
   const pillMode = resolved === 'live' ? 'live' : 'offline';
   setNodePill(id, latency != null ? resolved+' · '+Math.round(latency)+' ms' : resolved, pillMode);
   window.setTimeout(() => node.classList.remove('lit'), 900);
 }
 function paintIdlePills() {
-  const label = keyedLive ? 'live' : (live ? 'local' : 'offline');
-  const mode = keyedLive ? 'live' : 'offline';
-  for (const id of DEMO_ORDER) setNodePill(id, label, mode);
-  if ($('pipelineMode')) $('pipelineMode').textContent = keyedLive ? '11 products · live' : (live ? '11 products · local server' : '11 products · offline replay');
-  if ($('trustBar') && keyedLive) $('trustBar').textContent = '11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing';
+  for (const id of DEMO_ORDER) setNodePill(id, 'idle', 'offline');
+  if ($('pipelineMode')) $('pipelineMode').textContent = '11 steps';
+}
+function showPrismEvidence(plan) {
+  const route = plan.routing || {mode:'local', choice:'human_review'};
+  const confirmed = route.mode === 'live';
+  pulseProduct('prism', route.latency_ms, route.mode);
+  recordModelCall('sarvam-prism', route.latency_ms, confirmed ? 'LIVE' : 'OFFLINE');
+  if (confirmed || plan.mode === 'live') pulseProduct('token-factory', null, 'live');
+  const score = confirmed ? ' ('+Math.round(route.confidence*100)+'%)' : '';
+  $('prismNotice').textContent = 'Reviewer suggestion · '+route.choice.replaceAll('_',' ')+score+
+    ' · Prism '+route.mode+' · '+plan.root_cause_category+' · local rule score '+plan.confidence;
 }
 function openProductDrawer(id) {
   const info = PIPELINE_PRODUCTS[id];
@@ -1534,9 +1543,9 @@ async function runPagerDemo() {
   notice(live ? 'Running the 2:07 AM live demo…' : 'Running the 2:07 AM offline demo…');
   if (demoLang !== lang) setLang(demoLang);
   try {
-    pulseProduct('saaras');
-    pulseProduct('dictate');
-    notice('Listen · Saaras and Dictate standing by for the pager clip.');
+    setNodePill('saaras', 'skipped', 'offline');
+    setNodePill('dictate', 'skipped', 'offline');
+    notice('Using a text log. Microphone and dictation skipped.');
     const beforePager = version;
     await analyze(PAGER_LOG);
     if (signal.aborted) return;
@@ -1552,18 +1561,16 @@ async function runPagerDemo() {
       try {
         const diagnosed = await timed('diagnose', () => demoFetch('/api/diagnose', {log: PAGER_LOG, lang: demoLang}, signal).then(r => r.json()));
         diagnosis = diagnosed.value;
-        pulseProduct('prism', diagnosed.ms);
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
-        pulseProduct('prism', null, 'fallback');
       }
     }
     let parsed = {value:null, ms:0};
     if (live) {
       try {
         parsed = await timed('document-ai', () => demoFetch('/api/analyze-document', {filename:'pager-2-07.log', content:PAGER_LOG, encoding:'text', lang: demoLang}, signal).then(r => r.json()));
-        pulseProduct('document-ai', parsed.ms, parsed.value ? (keyedLive ? 'live' : 'local') : 'fallback');
+        pulseProduct('document-ai', parsed.ms, parsed.value?.source === 'document-ai' ? 'live' : 'local');
         if (!parsed.value) liveFallbacks += 1;
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
@@ -1579,41 +1586,42 @@ async function runPagerDemo() {
           if (!response.ok) throw Error('eval');
           return response.json();
         });
-        pulseProduct('token-factory', evaled.ms);
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
-        pulseProduct('token-factory', null, 'fallback');
+        evaled.value = null;
       }
-    } else pulseProduct('token-factory');
+    }
     if (live) {
       try {
         const prism = await timed('prism', () => demoFetch('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang}, signal).then(r => r.json()));
-        pulseProduct('prism', prism.ms);
+        showPrismEvidence(prism.value);
+        if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
         $('prismPlan').value = JSON.stringify(prism.value, null, 2);
-        $('prismNotice').textContent = 'Prism plan · '+prism.value.root_cause_category+' · confidence '+prism.value.confidence;
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
         liveFallbacks += 1;
         const plan = localPrism(PAGER_LOG, '');
         $('prismPlan').value = JSON.stringify(plan, null, 2);
-        $('prismNotice').textContent = 'Prism plan · '+plan.root_cause_category+' · confidence '+plan.confidence;
+        showPrismEvidence(plan);
         pulseProduct('prism', null, 'fallback');
       }
     } else {
       const plan = localPrism(PAGER_LOG, '');
       $('prismPlan').value = JSON.stringify(plan, null, 2);
-      pulseProduct('prism');
+      showPrismEvidence(plan);
     }
     if (live && keyedLive && diagnosis?.kind && diagnosis.kind !== 'unknown') {
       try {
         const asked = await timed('ask', () => demoFetch('/api/ask', {kind: diagnosis.kind, lang: demoLang, question: 'What should I check first?', previous: null}, signal).then(r => r.json()));
         pulseProduct('sarvam-105b', asked.ms, 'live');
+        pulseProduct('token-factory', null, 'live');
+        recordModelCall('sarvam-105b-conversations', asked.ms, 'LIVE');
       } catch {
         liveFallbacks += 1;
         pulseProduct('sarvam-105b', null, 'fallback');
       }
-    } else pulseProduct('sarvam-105b', null, keyedLive ? 'live' : (live ? 'local' : 'offline'));
+    } else pulseProduct('sarvam-105b', null, 'skipped');
     let spoken = diagnosis?.scripts?.[demoLang] || copy.scripts[diagnosis?.kind || 'python'][demoLang];
     if (demoLang !== 'en') {
       if (live) {
@@ -1628,7 +1636,7 @@ async function runPagerDemo() {
           recordModelCall('mayura:v1', null, 'OFFLINE');
         }
       } else pulseProduct('mayura', null, live ? 'local' : 'offline');
-    } else pulseProduct('mayura', null, keyedLive ? 'ready' : (live ? 'local' : 'offline'));
+    } else pulseProduct('mayura', null, 'skipped');
     $('pagerReadback').textContent = spoken;
     $('script').textContent = spoken;
     let played = false;
@@ -1636,14 +1644,14 @@ async function runPagerDemo() {
       try {
         const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
         pulseProduct('bulbul', spokenRes.ms, 'live');
-        recordModelCall('bulbul:v3', spokenRes.ms, 'LIVE');
+        recordModelCall(speechModel, spokenRes.ms, 'LIVE');
         const blob = await spokenRes.value.blob();
         await playDemoAudio(URL.createObjectURL(blob));
         played = true;
       } catch {
         liveFallbacks += 1;
         pulseProduct('bulbul', null, 'replay');
-        recordModelCall('bulbul:v3', null, 'OFFLINE');
+        recordModelCall(speechModel, null, 'OFFLINE');
       }
     }
     if (!played) {
@@ -1672,7 +1680,7 @@ async function runPagerDemo() {
       }
       try {
         const studio = await timed('studio', () => demoFetch('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}, signal).then(r => r.json()));
-        pulseProduct('content-studio', studio.ms);
+        pulseProduct('content-studio', studio.ms, studio.value.mode);
         applyStudioBrief(studio.value);
       } catch {
         liveFallbacks += 1;
@@ -1711,7 +1719,7 @@ async function runPagerDemo() {
       pulseProduct('cowork');
     }
     const evalScore = (evaled.value?.score != null && evaled.value?.total != null)
-      ? evaled.value.score+'/'+evaled.value.total : '251/251';
+      ? evaled.value.score+'/'+evaled.value.total : 'unavailable';
     const headline = !live ? 'Offline replay demo complete'
       : (keyedLive && liveFallbacks === 0 ? 'Live Sarvam demo complete'
         : (keyedLive ? 'Live demo finished with replay fallback' : 'Local server demo complete'));
