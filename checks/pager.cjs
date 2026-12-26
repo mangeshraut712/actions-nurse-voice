@@ -51,6 +51,32 @@ async function check(browser, width) {
   page.on('request', req => {
     if (new URL(req.url()).pathname === '/api/diagnose') diagnoses++;
   });
+  async function receiptFile() {
+    const [file] = await Promise.all([
+      page.waitForEvent('download', {timeout:5000}),
+      page.click('#downloadReceipt', {timeout:3000})
+    ]);
+    const data = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
+    assert.deepEqual(Object.keys(data).sort(), ['confirmedResponses','language','schema','steps','timestamp']);
+    assert.equal(data.schema, 'ci-readback/1');
+    assert.equal(new Date(data.timestamp).toISOString(), data.timestamp);
+    for (const step of data.steps) {
+      assert.deepEqual(Object.keys(step).sort(), [
+        'endpoint','label','model','providerMs','requestMs','responses','route','service','state'
+      ]);
+      if (step.label !== null) {
+        assert.equal(step.route, null);
+        assert.equal(step.requestMs, null);
+      } else {
+        assert.match(step.route, /^\/api\//);
+      }
+      if (step.state !== 'Live') {
+        for (const key of ['service','model','endpoint','responses','providerMs']) assert.equal(step[key], null);
+      }
+    }
+    assert.doesNotMatch(JSON.stringify(data), /httpx|pandas|ModuleNotFoundError|unavailable|नौकरी/);
+    return data;
+  }
   const run = async lang => {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -79,6 +105,14 @@ async function check(browser, width) {
     const receipt = await page.innerText('#receiptRows');
     assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
     assert.match(receipt, /15 ms/);
+    assert.match(receipt, /Token Factory/);
+    const snapshot = await receiptFile();
+    assert.equal(snapshot.language, lang);
+    assert.equal(snapshot.confirmedResponses, lang === 'en' ? 1 : 2);
+    const prismRows = snapshot.steps.filter(x => x.model === 'sarvam-prism');
+    assert.deepEqual(prismRows, [{state:'Live', label:null, requestMs:null, route:'/api/prism/diagnose', service:'Token Factory',
+      model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15}]);
+    assert(!snapshot.steps.some(x => x.state === 'Pending'));
     assert.match(receipt, /Failed/);
     assert.doesNotMatch(receipt, /Pending|Stopped/);
     assert.doesNotMatch(receipt, /httpx|ModuleNotFoundError|unavailable/);
@@ -102,6 +136,23 @@ async function check(browser, width) {
     assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };
+  // One route per Token Factory model. The shared service adds no extra count.
+  await page.route('**/api/ask', r => r.fulfill({
+    headers:headers({'v2/chat/completions':{'sarvam-105b-conversations':{count:1,ms:23}}}),
+    json:{answer:'Check httpx',mode:'live'}
+  }), {times:1});
+  await page.click('[data-demo-lang="en"]');
+  await page.click('#runPagerDemo');
+  await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  await page.click('#receiptDetails summary');
+  const pair = await receiptFile();
+  assert.equal(pair.confirmedResponses, 2);
+  assert.deepEqual(pair.steps.filter(step => step.service === 'Token Factory')
+    .map(step => [step.model, step.endpoint, step.responses, step.providerMs]), [
+    ['sarvam-prism', '/v2/systemone', 1, 15],
+    ['sarvam-105b-conversations', '/v2/chat/completions', 1, 23]
+  ]);
+  assert.equal(await page.innerText('#receiptCount'), '2 confirmed live responses');
   await run('hi');
   assert(await page.isVisible('#jobTermNotice'));
   assert.match(await page.innerText('#jobTermNotice'), /नौकरी.*जॉब/);
@@ -158,6 +209,9 @@ async function check(browser, width) {
   await started;
   try {
     await page.click('#receiptDetails summary');
+    const waitingReceipt = await receiptFile();
+    assert.equal(waitingReceipt.confirmedResponses, 0);
+    assert.equal(waitingReceipt.steps.at(-1).state, 'Pending');
     assert.match(await page.innerText('#receiptRows'), /Pending\s+\/api\/analyze-document/);
     assert.equal(await page.innerText('#receiptCount'), '0 confirmed live responses');
     await page.click('#edit');
@@ -166,6 +220,10 @@ async function check(browser, width) {
     await page.waitForFunction(() => document.querySelector('#log .hit')?.textContent.includes('pandas'));
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled, null, {timeout:5000});
     assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
+    const interrupted = await receiptFile();
+    assert.equal(interrupted.confirmedResponses, 0);
+    assert.equal(interrupted.steps.at(-1).state, 'Stopped');
+    assert(Number.isInteger(interrupted.steps.at(-1).requestMs));
     const stopped = await page.textContent('#receiptRows');
     assert.match(stopped, /Stopped\/api\/analyze-document\d+ ms/);
     assert.doesNotMatch(stopped, /Pending|pandas|httpx/);

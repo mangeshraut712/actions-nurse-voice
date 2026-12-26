@@ -1543,10 +1543,10 @@ async function playDemoAudio(blobOrUrl, signal) {
 }
 // The pager receipt is scoped to one demo. It never stores the request body.
 const RECEIPT_ENDPOINTS = new Map([
-  ['v2/systemone', ['sarvam-prism']],
-  ['v2/chat/completions', ['sarvam-105b-conversations']],
-  ['translate', ['mayura:v1', 'sarvam-translate:v1']],
-  ['text-to-speech', ['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']]
+  ['v2/systemone', {service:'Token Factory', models:['sarvam-prism']}],
+  ['v2/chat/completions', {service:'Token Factory', models:['sarvam-105b-conversations']}],
+  ['translate', {service:'Sarvam', models:['mayura:v1', 'sarvam-translate:v1']}],
+  ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}]
 ]);
 function providerRows(response) {
   const header = response.headers.get('X-Readback-Calls');
@@ -1558,7 +1558,7 @@ function providerRows(response) {
     for (const [path, models] of Object.entries(calls)) {
       if (!RECEIPT_ENDPOINTS.has(path) || !models || Array.isArray(models) || typeof models !== 'object' || !Object.keys(models).length) return null;
       for (const [name, data] of Object.entries(models)) {
-        if (!RECEIPT_ENDPOINTS.get(path).includes(name) ||
+        if (!RECEIPT_ENDPOINTS.get(path).models.includes(name) ||
             !Number.isSafeInteger(data?.count) || data.count < 1 ||
             !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
         rows.push({path, name, count:data.count, ms:data.ms});
@@ -1580,7 +1580,18 @@ function startReceipt(signal) {
     $('receiptCount').textContent = count + ' confirmed live ' + (count === 1 ? 'response' : 'responses');
   };
   render();
-  function row(state, label, duration) {
+  const language = demoLang;
+  const records = new Map();
+  $('downloadReceipt').onclick = () => {
+    const snapshot = {schema:'ci-readback/1', timestamp:new Date().toISOString(), language, confirmedResponses:count,
+      steps:Array.from(records.values(), step => ({
+        state:step.state, label:step.label ?? null, route:step.route ?? null,
+        requestMs:step.requestMs ?? null, service:step.service ?? null, model:step.model ?? null,
+        endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null
+      }))};
+    downloadText('ci-readback-receipt.json', JSON.stringify(snapshot, null, 2), 'application/json');
+  };
+  function row(state, label, duration, detail = {label}) {
     const li = document.createElement('li');
     for (const value of [state, label, duration]) {
       const span = document.createElement('span');
@@ -1588,6 +1599,7 @@ function startReceipt(signal) {
       li.append(span);
     }
     list.append(li);
+    records.set(li, {state, ...detail});
     return li;
   }
   row('Skipped', 'Microphone and dictation · text input', '—');
@@ -1595,25 +1607,33 @@ function startReceipt(signal) {
   if (demoLang === 'en') row('Skipped', 'Briefing translation · English', '—');
   return async (route, body) => {
     const started = performance.now();
-    const duration = () => Math.round(performance.now()-started)+' ms';
-    const pending = row('Pending', route, '…');
+    const elapsed = () => Math.round(performance.now()-started);
+    const pending = row('Pending', route, '…', {route});
     try {
       const response = await demoFetch(route, body, signal);
       if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
       const rows = providerRows(response);
-      pending.remove();
-      if (!rows) row('Unverified', route, duration());
-      else if (!rows.length) row(route === '/api/speak' ? 'Cached' : 'Offline', route, duration());
-      else for (const item of rows) {
+      if (!rows?.length) {
+        const state = !rows ? 'Unverified' : route === '/api/speak' ? 'Cached' : 'Offline';
+        const requestMs = elapsed();
+        row(state, route, requestMs+' ms', {route, requestMs});
+      } else for (const item of rows) {
+        const {service} = RECEIPT_ENDPOINTS.get(item.path);
         count += item.count;
-        row('Live ×'+item.count, item.name+' · POST /'+item.path+' via '+route, item.ms+' ms');
+        row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route, item.ms+' ms',
+          {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms});
       }
+      pending.remove();
+      records.delete(pending);
       render();
       return response;
     } catch (error) {
       // A restarted demo has its own list. Only update this run's original row.
-      pending.firstElementChild.textContent = signal.aborted ? 'Stopped' : 'Failed';
-      pending.lastElementChild.textContent = duration();
+      const state = signal.aborted ? 'Stopped' : 'Failed';
+      const requestMs = elapsed();
+      pending.firstElementChild.textContent = state;
+      pending.lastElementChild.textContent = requestMs+' ms';
+      records.set(pending, {state, route, requestMs});
       throw error;
     }
   };
