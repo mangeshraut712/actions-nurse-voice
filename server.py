@@ -146,15 +146,82 @@ RECEIPT_MODELS = {
     "translate": ("mayura:v1", "sarvam-translate:v1"),
     "text-to-speech": (*DEFAULT_SPEAKERS, "custom-tts"),
 }
+TOKEN_FACTORY_PATHS = frozenset({"v2/systemone", "v2/chat/completions"})
+TOKEN_FACTORY_PROVIDER = "Sarvam Token Factory"
+TOKEN_COUNT_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
-def record_response(path, model, started):
+def token_count(value):
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def extract_usage(result, path):
+    """Copy Token Factory usage counts. Missing or invalid fields stay None."""
+    empty = {key: None for key in TOKEN_COUNT_KEYS}
+    if path not in TOKEN_FACTORY_PATHS or not isinstance(result, dict):
+        return empty
+    usage = result.get("usage")
+    if not isinstance(usage, dict):
+        return empty
+    prompt = token_count(usage.get("prompt_tokens"))
+    completion = token_count(usage.get("completion_tokens"))
+    total = token_count(usage.get("total_tokens"))
+    # Prism documents usage.input_tokens / usage.output_tokens.
+    if prompt is None:
+        prompt = token_count(usage.get("input_tokens"))
+    if completion is None:
+        completion = token_count(usage.get("output_tokens"))
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+
+
+def merge_token_counts(row, usage):
+    for key in TOKEN_COUNT_KEYS:
+        incoming = None if usage is None else token_count(usage.get(key))
+        if row["count"] == 1:
+            row[key] = incoming
+        elif row.get(key) is None or incoming is None:
+            row[key] = None
+        else:
+            row[key] += incoming
+
+
+def record_response(path, model, started, usage=None):
     calls = _receipt.get()
     if calls is None or model not in RECEIPT_MODELS.get(path, ()):
         return
     row = calls.setdefault(path, {}).setdefault(model, {"count": 0, "ms": 0})
     row["count"] += 1
     row["ms"] += elapsed_ms(started)
+    if path in TOKEN_FACTORY_PATHS:
+        row["provider"] = TOKEN_FACTORY_PROVIDER
+        row["endpoint"] = "POST /" + path
+        row["model"] = model
+        row["latency_ms"] = row["ms"]
+        merge_token_counts(row, usage if usage is not None else extract_usage({}, path))
+
+
+def token_factory_evidence(calls):
+    steps = []
+    for path in ("v2/systemone", "v2/chat/completions"):
+        models = calls.get(path)
+        if not isinstance(models, dict):
+            continue
+        for model, row in models.items():
+            if model not in RECEIPT_MODELS.get(path, ()) or not isinstance(row, dict):
+                continue
+            steps.append({
+                "provider": TOKEN_FACTORY_PROVIDER,
+                "model": model,
+                "endpoint": "POST /" + path,
+                "latency_ms": row.get("ms"),
+                "responses": row.get("count"),
+                "usage": {key: row.get(key) for key in TOKEN_COUNT_KEYS},
+            })
+    return steps or None
 
 
 def dispatch_with_receipt(route, data):
@@ -168,6 +235,11 @@ def dispatch_with_receipt(route, data):
     token = _receipt.set(calls)
     try:
         result = dispatch(route, data)
+        if isinstance(result, dict):
+            evidence = token_factory_evidence(calls)
+            if evidence:
+                result = dict(result)
+                result["token_factory"] = evidence
         return result, json.dumps(calls, separators=(",", ":"))
     finally:
         _receipt.reset(token)
@@ -224,7 +296,7 @@ def request_json(path, body, content_type, method="POST", timeout=45, limit=2560
             raw = response.read(limit)
             result = json.loads(raw) if raw else {}
             if raw and path in RECEIPT_MODELS and _receipt.get() is not None:
-                record_response(path, json.loads(body)["model"], started)
+                record_response(path, json.loads(body)["model"], started, extract_usage(result, path))
             return result
     except urllib.error.HTTPError as exc:
         raise VoiceError({401: "auth", 402: "balance", 403: "access",

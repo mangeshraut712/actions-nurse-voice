@@ -25,6 +25,16 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 
 From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, rejects Python socket creation and DNS lookups through an audit hook and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
 
+## 60-Second Judge Check
+
+Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/). Expand **60-Second Judge Check** under the demo controls.
+
+1. Run a sample in English or any of the 9 Indian languages with **Run 2:07 AM Live Demo**.
+2. Open **What ran live**. Inspect Token Factory, Prism, Mayura and Bulbul step evidence. Token Factory rows show `prompt_tokens`, `completion_tokens` and `total_tokens` only when Sarvam returns `usage`. Missing usage stays blank rather than estimated.
+3. Export the redacted **Download receipt (.json)** or the **Download .md** handoff. The JSON file omits log lines, request bodies, transcripts, audio, API keys and provider output.
+
+[Token Factory](https://docs.sarvam.ai/api/token-factory) serves 105B through `POST /v2/chat/completions` (`sarvam-105b` / `sarvam-105b-conversations`) and Prism through `POST /v2/systemone` (`sarvam-prism`). CI Readback calls those endpoints from `server.py` `request_json()`. Chat completions report OpenAI-style `usage.prompt_tokens`, `usage.completion_tokens` and `usage.total_tokens`. Prism reports `usage.input_tokens` and `usage.output_tokens`; the receipt maps those to the same three fields and leaves a count `null` when the provider omitted it. Live Token Factory steps also appear on the JSON body as `token_factory` with `provider`, `model`, `endpoint`, `latency_ms` and `usage`. Voice Agents, Content Studio and Cowork are local workflows built on Sarvam APIs. They are not separate hosted Sarvam products.
+
 ## 90-Second Judge Walkthrough
 
 Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
@@ -42,11 +52,11 @@ Run moves keyboard focus to the incident. The player and the reviewed script app
 
 Expand **What ran live** under the pager incident. Choose **Download receipt (.json)** to save a snapshot at any point. A reviewer can match the model and endpoint to [Token Factory’s API reference](https://docs.sarvam.ai/api/token-factory). Prism and 105B each use that service. Its label adds no extra response to the count.
 
-The `ci-readback/1` file contains the browser’s UTC export time (`timestamp`), demo language, confirmed response count and step metadata. Each step has the same fields. A `null` value means unavailable or inapplicable. For example, a pending request has no elapsed time yet, and a local step has no provider model. It omits log lines, request bodies, transcripts, audio and provider output. Pending steps can change after download. Export again to see the result. A receipt is a browser-generated record and has no provider signature.
+The `ci-readback/1` file contains the browser’s UTC export time (`timestamp`), demo language, confirmed response count and step metadata. Each step has the same fields, including `provider`, `latency_ms`, `prompt_tokens`, `completion_tokens` and `total_tokens`. A `null` value means unavailable or inapplicable. For example, a pending request has no elapsed time yet, a local step has no provider model, and a Token Factory response without `usage` has no token counts. It omits log lines, request bodies, transcripts, audio, API keys and provider output. Pending steps can change after download. Export again to see the result. A receipt is a browser-generated record and has no provider signature.
 
 Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
 
-The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. Custom speech models appear as `custom-tts` to keep local settings private. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
+The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Token Factory rows also carry `provider: "Sarvam Token Factory"`, `endpoint`, `model`, `latency_ms` and any returned usage counts. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. Custom speech models appear as `custom-tts` to keep local settings private. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
 
 ## 3-command quickstart
 
