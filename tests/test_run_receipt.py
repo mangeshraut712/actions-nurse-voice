@@ -1,4 +1,6 @@
+import base64
 import io
+import wave
 import json
 import time
 import unittest
@@ -46,6 +48,25 @@ class RunReceiptTests(unittest.TestCase):
             audio, repeat = server.dispatch_with_receipt(*args)
         self.assertIn("bulbul:v4-flash", first)
         self.assertEqual(audio, b"audio")
+        self.assertEqual(json.loads(repeat), {})
+
+    def test_custom_speech_is_live_without_disclosing_settings(self):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as clip:
+            clip.setparams((1, 2, 8000, 0, "NONE", ""))
+            clip.writeframes(bytes(8000))
+        response = {"audios": [base64.b64encode(buf.getvalue()).decode()]}
+        settings = {"model": "private-local-id", "voices": {"hi": "fixture"}}
+        server.synthesize.cache_clear()
+        self.addCleanup(server.synthesize.cache_clear)
+        with patch("server.settings", return_value=("fixture", settings)), \
+                patch("server.urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = io.BytesIO(json.dumps(response).encode())
+            args = ("/api/speak", {"kind": "python", "lang": "hi"})
+            _, first = server.dispatch_with_receipt(*args)
+            _, repeat = server.dispatch_with_receipt(*args)
+        self.assertNotIn("private-local-id", first)
+        self.assertEqual(json.loads(first)["text-to-speech"]["custom-tts"]["count"], 1)
         self.assertEqual(json.loads(repeat), {})
 
     def test_request_isolation_and_allowlist(self):

@@ -31,7 +31,7 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 
 Expand **What ran live** under the pager incident. Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
 
-The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
+The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. Custom speech models appear as `custom-tts` to keep local settings private. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
 
 ## 3-command quickstart
 

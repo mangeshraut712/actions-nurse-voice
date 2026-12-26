@@ -144,7 +144,7 @@ RECEIPT_MODELS = {
     "v2/systemone": ("sarvam-prism",),
     "v2/chat/completions": ("sarvam-105b-conversations",),
     "translate": ("mayura:v1", "sarvam-translate:v1"),
-    "text-to-speech": tuple(DEFAULT_SPEAKERS),
+    "text-to-speech": (*DEFAULT_SPEAKERS, "custom-tts"),
 }
 
 
@@ -194,7 +194,10 @@ def speak_text(text, lang, key, config):
             frames = wav.getnframes()
             if frames < wav.getframerate() // 3 or len(wav.readframes(frames)) != frames * wav.getsampwidth() * wav.getnchannels():
                 raise VoiceError("audio")
-        record_response("text-to-speech", config["model"], started)
+        # Local configuration accepts arbitrary printable identifiers. Keep
+        # the live call visible without copying private settings to the header.
+        model = config["model"] if config["model"] in DEFAULT_SPEAKERS else "custom-tts"
+        record_response("text-to-speech", model, started)
         return clip
     except urllib.error.HTTPError as error:
         raise VoiceError({401: "auth", 403: "access", 402: "balance", 429: "limit",

@@ -1518,7 +1518,7 @@ const RECEIPT_ENDPOINTS = new Map([
   ['v2/systemone', ['sarvam-prism']],
   ['v2/chat/completions', ['sarvam-105b-conversations']],
   ['translate', ['mayura:v1', 'sarvam-translate:v1']],
-  ['text-to-speech', ['bulbul:v4-flash', 'bulbul:v3']]
+  ['text-to-speech', ['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']]
 ]);
 function providerRows(response) {
   const header = response.headers.get('X-Readback-Calls');
@@ -1739,7 +1739,9 @@ async function runPagerDemo() {
         if (speechMode === 'live') recordModelCall(speechModel, spokenRes.ms, 'LIVE');
         else recordModelCall(speechModel, spokenRes.ms, 'OFFLINE');
         await playDemoAudio(URL.createObjectURL(blob));
-        $('readbackSource').textContent = 'Bulbul · '+speechMode+' speech from this script';
+        const speechLabel = speechCalls?.some(call => call.name === 'custom-tts') ? 'Custom TTS' :
+          (speechModel ? 'Bulbul' : 'Speech');
+        $('readbackSource').textContent = speechLabel+' · '+speechMode+' speech from this script';
         played = true;
       } catch {
         liveFallbacks += 1;

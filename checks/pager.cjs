@@ -27,8 +27,9 @@ async function check(browser, width) {
   const scripts = (await (await page.request.get(base+'/copybook.json')).json()).scripts.python;
   let translation = 'पहले httpx जाँचें।';
   let speech;
+  let speechId = 'bulbul:v4-flash';
   const headers = calls => ({'X-Readback-Calls': JSON.stringify(calls)});
-  await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true}}));
+  await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true, speech_model:'bulbul:v4-flash'}}));
   await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
   await page.route('**/api/prism/diagnose', r => r.fulfill({
     headers:headers({'v2/systemone':{'sarvam-prism':{count:1,ms:15}}}),json:{
@@ -38,7 +39,7 @@ async function check(browser, width) {
   await page.route('**/api/ask', r => r.fulfill({status:503, json:{error:'unavailable'}}));
   await page.route('**/api/speak', r => {
     speech = r.request().postDataJSON();
-    const calls = speech.lang === 'en' ? {} : {'text-to-speech':{'bulbul:v4-flash':{count:1,ms:120}}};
+    const calls = speech.lang === 'en' ? {} : {'text-to-speech':{[speechId]:{count:1,ms:120}}};
     return r.fulfill({headers:headers(calls),contentType:'audio/wav', body:silence});
   });
   await page.goto(base);
@@ -50,7 +51,7 @@ async function check(browser, width) {
     await page.click('#runPagerDemo');
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
     await page.waitForFunction(() => document.querySelector('#demoAudio').currentTime > 0);
-    assert.match(await page.innerText('#readbackSource'), /Bulbul/);
+    assert.match(await page.innerText('#readbackSource'), speechId === 'custom-tts' ? /Custom TTS · live/ : /Bulbul/);
     await page.click('#receiptDetails summary');
     const receipt = await page.innerText('#receiptRows');
     assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
@@ -64,7 +65,7 @@ async function check(browser, width) {
       assert.match(receipt, /Cached/);
       assert.doesNotMatch(receipt, /bulbul:v4-flash|api\/translate/);
     } else {
-      assert.match(receipt, /bulbul:v4-flash/);
+      assert(receipt.includes(speechId));
       assert.match(receipt, /Unverified/);
     }
     assert.deepEqual(speech, {kind:'python', lang});
@@ -88,6 +89,7 @@ async function check(browser, width) {
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
+  speechId = 'custom-tts';
   translation = null;
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
