@@ -47,6 +47,10 @@ class HomepageCopyTests(unittest.TestCase):
         page = HOMEPAGES[0].read_text()
         for label in ("Run 2:07 AM Live Demo", "What ran live", "हिन्दी"):
             self.assertIn(label, page)
-            self.assertIn(label, intro)
+            self.assertIn(label, readme)
         self.assertIn("60-Second Judge Check", page)
         self.assertIn("60-Second Judge Check", readme)
+        self.assertIn("Judges start here (60 seconds)", readme)
+        self.assertIn("https://actions-nurse-voice.vercel.app/api/status", readme)
+        self.assertIn("https://github.com/mangeshraut712/actions-nurse-voice/blob/main/demo.mp4", readme)
+        self.assertNotIn("https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4", readme)

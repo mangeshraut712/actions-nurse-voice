@@ -2,6 +2,14 @@
 
 A build fails while you’re on call. CI Readback finds the first matching error locally and gives you a briefing in English and 9 Indian languages. The highlighted log line keeps the package name searchable.
 
+## Judges start here (60 seconds)
+
+- Live app: [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
+- Live 11/11 product status: [https://actions-nurse-voice.vercel.app/api/status](https://actions-nurse-voice.vercel.app/api/status)
+- In the app, expand **60-Second Judge Check** under the demo controls. The same three steps are listed below.
+- Offline interactive replay: [https://actions-nurse-voice.vercel.app/replay.html](https://actions-nurse-voice.vercel.app/replay.html) or [`replay.html`](replay.html)
+- Demo video: [Watch `demo.mp4` on GitHub](https://github.com/mangeshraut712/actions-nurse-voice/blob/main/demo.mp4)
+
 **Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
 
 **Try the incident on your phone**
@@ -13,7 +21,7 @@ A build fails while you’re on call. CI Readback finds the first matching error
 
 **[Watch a 15-second Marathi briefing](briefing-mr.mp4)**. In this earlier recording under the Actions Nurse Voice name, line 7 shows the missing Python module. Watch the language switch and listen for the next checks while the traceback stays visible.
 
-**Demo video:** [Watch the 38-second demo](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4) · [Download the recording](demo.mp4)
+**Demo video:** [Watch the 38-second demo](https://github.com/mangeshraut712/actions-nurse-voice/blob/main/demo.mp4) · [Download the recording](demo.mp4)
 
 **[Download the interactive replay](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/replay.html)** and open the saved HTML in your browser. Recorded Sarvam audio is included for English, Hindi and Marathi. The other seven languages show the reviewed briefing text. This replay needs no network or key.
 
@@ -43,7 +51,7 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 2. Press **Run 2:07 AM Live Demo**. Inspect the per-step results, keep `httpx` in Latin script, and hear Bulbul when audio is available. In Hindi, compare the readback script with the separate Mayura translation when it succeeds.
 3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
 4. Open **Cowork**, keep the Python sample, switch to Hindi, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path, `httpx` stays Latin, and Python failures recommend `pip` / `pytest` commands rather than `package.json`.
-5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v3`, `saaras:v4` and `sarvam-m`.
+5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v4-flash`, `saaras:v4` and `sarvam-m`.
 6. Press **Copy Handoff Markdown** or **Download .md** to export the redacted incident brief. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and check the 11 UI labels in `GET /api/status` (`capability_label_count`).
 
 ### What ran live
