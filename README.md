@@ -31,7 +31,7 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 
 ### What ran live
 
-The pager sample highlights line 8 and displays the reviewed briefing in your selected language before the first demo request returns. Browser rules handle this diagnosis. The translation comparison and speech arrive separately.
+Run moves keyboard focus to the incident. The player and the reviewed script appear above the receipt, log and patch. The pager sample highlights line 8 and displays the reviewed briefing in your selected language before the first demo request returns. Browser rules handle this diagnosis. The translation comparison and speech arrive separately.
 
 Expand **What ran live** under the pager incident. Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
 
@@ -317,6 +317,8 @@ node tests/wave6_frontend.mjs
 ```
 
 For optional browser coverage, run a keyless local server on port 8787. With Playwright and Chrome installed, run `node checks/pager.cjs`. The test uses simulated model responses and silent audio to check script selection, translation resets and fallback labels at phone and desktop widths.
+
+On the same keyless server, run `node checks/briefing-layout.cjs` to start the demo with Enter in each language at five screen sizes. The test checks keyboard focus, script text, horizontal overflow and whether the whole briefing fits on screen.
 
 The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, Cowork workspaces, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
 

@@ -1674,6 +1674,8 @@ async function runPagerDemo() {
     $('readbackSource').textContent = 'Reviewed briefing';
     $('pagerReadback').textContent = spoken;
     $('pagerDemoBadge').textContent = 'running';
+    $('pagerDemo').focus({preventScroll:true});
+    $('pagerDemo').scrollIntoView({block:'start', behavior:'instant'});
     $('pagerDemoBadge').classList.remove('live', 'offline');
     let parsed = {value:null, ms:0};
     if (live) {
