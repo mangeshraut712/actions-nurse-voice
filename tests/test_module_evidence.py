@@ -82,3 +82,8 @@ class ModuleEvidence(TestCase):
             with self.subTest(text=text), self.assertRaises(server.VoiceError):
                 server.reject_sample_leak('python-module', {'checks': [None, {'action': text}]})
             server.reject_sample_leak('python', {'answer': text})
+
+    def test_punctuation_runs_separate_advice_from_package(self):
+        for text in ('httpx...check', 'try--httpx', 'HTTPX--then', 'install...httpx'):
+            with self.subTest(text=text), self.assertRaises(server.VoiceError):
+                server.reject_sample_leak('python-module', text)
