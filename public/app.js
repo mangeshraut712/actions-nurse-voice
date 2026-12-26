@@ -1635,7 +1635,7 @@ async function runPagerDemo() {
       if (live) {
         try {
           const translated = await timed('translate', () => demoFetch('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}, signal).then(r => r.json()));
-          const translation = translated.value.translated_text;
+          const translation = translated.value?.translated_text;
           if (typeof translation !== 'string' || !/\bhttpx\b/.test(translation)) throw Error('Missing identifier');
           $('pagerTranslation').textContent = translation;
           $('pagerTranslation').lang = demoLang;

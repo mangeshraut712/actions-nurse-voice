@@ -5,7 +5,9 @@ import sys
 import tempfile
 
 def offline_only(event, args):
-    if event in ("socket.connect", "socket.getaddrinfo", "socket.sendto"):
+    # Reject socket creation itself, before any provider can reuse a connection.
+    # This guards the walkthrough against accidental calls, not untrusted code.
+    if event.startswith("socket."):
         raise RuntimeError("Unexpected network operation during offline verification")
 
 def require(condition, message):

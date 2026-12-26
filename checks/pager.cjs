@@ -28,7 +28,7 @@ async function check(browser, width) {
   let translation = 'पहले httpx जाँचें।';
   let speech;
   await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true}}));
-  await page.route('**/api/translate', r => r.fulfill({json:{translated_text:translation}}));
+  await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
   await page.route('**/api/prism/diagnose', r => r.fulfill({json:{
     mode:'local', root_cause_category:'missing-python-module', confidence:1,
     routing:{mode:'live', choice:'dependencies', confidence:0.9, latency_ms:15}
@@ -66,6 +66,10 @@ async function check(browser, width) {
   assert(await page.isHidden('#translationComparison'));
   assert.equal(await page.textContent('#pagerTranslation'), '');
   translation = 'नाम नहीं मिला।';
+  await run('hi');
+  assert.match(await pill('mayura'), /^fallback/);
+  assert(await page.isHidden('#translationComparison'));
+  translation = null;
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));

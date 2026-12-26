@@ -14,7 +14,7 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 
 ## Verify without a key
 
-From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, blocks outbound socket connections and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
+From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, rejects Python socket creation and DNS lookups through an audit hook and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
 
 ## 90-Second Judge Walkthrough
 
