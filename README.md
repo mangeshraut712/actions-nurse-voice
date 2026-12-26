@@ -4,6 +4,8 @@ Ask why a build failed in 10 Indian languages. Actions Nurse finds the first mat
 
 **Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
 
+**[Watch a 15-second Marathi briefing](briefing-mr.mp4)**. In this earlier recording under the Actions Nurse Voice name, line 7 shows the missing Python module. Watch the language switch and listen for the next checks while the traceback stays visible.
+
 **Demo video:** [Watch the 38-second demo](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4) · [Download the recording](demo.mp4)
 
 **[Download the interactive replay](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/replay.html)** and open the saved HTML in your browser. Recorded Sarvam audio is included for English, Hindi and Marathi. The other seven languages show the reviewed briefing text. This replay needs no network or key.
