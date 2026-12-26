@@ -69,3 +69,10 @@ class ModuleEvidence(TestCase):
             plan = server.dispatch('/api/prism/diagnose', data)
             self.assertEqual(plan['mode'], 'local')
             self.assertEqual(plan['briefing'], PYTHON_MODULE['en'])
+
+    def test_sample_guard_respects_package_boundaries(self):
+        for name in ('pytest-httpx', 'httpx_sse', 'httpx.api', 'myhttpx', 'my.httpx'):
+            server.reject_sample_leak('python-module', {'answer': f'Check {name}.'})
+        for text in ('Install httpx.', 'Check `httpx`', 'pip show HTTPX', 'Missing httpx!'):
+            with self.assertRaises(server.VoiceError):
+                server.reject_sample_leak('python-module', {'answer': text})

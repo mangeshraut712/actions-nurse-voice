@@ -1032,7 +1032,9 @@ def speak_if_ready(text, lang):
 
 def reject_sample_leak(speech, generated):
     """Keep the stock demo package out of unrelated missing-module advice."""
-    if speech == "python-module" and "httpx" in json.dumps(generated).lower():
+    if speech == "python-module" and re.search(
+        r"(?<![\w.-])httpx(?![\w-]|\.\w)", json.dumps(generated, ensure_ascii=False), re.I
+    ):
         raise VoiceError("answer")
 
 
