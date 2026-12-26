@@ -148,7 +148,7 @@ class IntegrationTests(unittest.TestCase):
             })
         self.request.assert_not_called()
         self.assertEqual(data["source"], "fallback")
-        self.assertIn("stayed on this device", data["notice"])
+        self.assertIn("Document AI was skipped", data["notice"])
 
     def test_pdf_with_key_uses_document_ai(self):
         pdf = base64.b64encode(b"%PDF-1.4\nModuleNotFoundError: No module named 'httpx'\n").decode()

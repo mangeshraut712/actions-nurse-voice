@@ -94,9 +94,33 @@ async function check(browser, width) {
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
+  for (const online of [true, false]) {
+    if (!online) {
+      await page.route('**/api/status', r => r.fulfill({json:{...status, live:false}}));
+    }
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
+    await page.click('#edit');
+    await page.fill('#raw', "collecting\nModuleNotFoundError: No module named 'pandas'");
+    await page.click('#run');
+    await page.waitForFunction(() => document.querySelector('#log .hit')?.textContent.includes('pandas'));
+    assert.match(await page.innerText('#script'), /highlighted line/);
+    assert.doesNotMatch(await page.innerText('#script'), /httpx|pandas/);
+    speech = null;
+    if (online) {
+      const sent = page.waitForRequest(r => r.url().endsWith('/api/speak'));
+      await page.click('#play');
+      assert.deepEqual((await sent).postDataJSON(), {kind:'python-module', lang:'en'});
+    } else {
+      assert.equal(await page.evaluate(() => recordedClip()), null);
+      assert.equal(speech, null);
+    }
+    await page.click('#edit');
+    await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
+  }
   assert.deepEqual(errors, []);
   await page.close();
-  console.log(width, 'pager script, translation, reset and partial fallback passed');
+  console.log(width, 'pager script, translation, reset and partial fallback and module evidence passed');
 }
 
 (async () => {

@@ -4,6 +4,8 @@ Ask why a build failed in 10 Indian languages. Actions Nurse finds the first mat
 
 **Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
 
+**[Watch a 15-second Marathi briefing](briefing-mr.mp4)**. In this earlier recording under the Actions Nurse Voice name, line 7 shows the missing Python module. Watch the language switch and listen for the next checks while the traceback stays visible.
+
 **Demo video:** [Watch the 38-second demo](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/demo.mp4) · [Download the recording](demo.mp4)
 
 **[Download the interactive replay](https://raw.githubusercontent.com/mangeshraut712/actions-nurse-voice/main/replay.html)** and open the saved HTML in your browser. Recorded Sarvam audio is included for English, Hindi and Marathi. The other seven languages show the reviewed briefing text. This replay needs no network or key.
@@ -238,7 +240,7 @@ Keyless mode does not call Sarvam. Live buttons that spend credits stay disabled
 5. Use **Dictate incident note** to turn a short recording into a GitHub-ready summary beside the matched evidence line.
 6. Upload a `.txt`, `.log` or `.json` report for local parsing. Upload a `.pdf` only if you intend to send that file to Sarvam Document AI.
 7. Use **Transliterate identifiers** to convert a briefing or question between Indic scripts and Romanized Latin.
-8. Use **Document translation** for a `.txt`, `.log` or `.md` note. Without a key the file stays on this device.
+8. Use **Document translation** for a `.txt`, `.log` or `.md` note. Without a key the app skips the Sarvam translation job.
 9. Use **Hands-free CI triage** for a voice-agent turn. **Cancel turn** stops playback and drops the session.
 10. Use **Content Studio** to generate a Markdown postmortem and optional WAV, then **Sarvam Prism** to render the structured remediation plan.
 11. Use **Cowork** to open a collaborative incident workspace with an assigned checklist, localized handoff and shareable Markdown/JSON brief.
@@ -267,14 +269,16 @@ Restart the container after changing settings to clear its audio cache. Stop wit
 
 ## Privacy and security
 
-The local Python service reads up to 12,000 characters and selects the first matching line. The app never automatically forwards log text, filenames or matched identifiers. Sarvam receives only the following on the indicated actions.
+Remove secrets before pasting or uploading. Hosted analysis sends the input to the app server. Its rules inspect up to 12,000 characters and select the first matching line. For browser-only analysis use static replay. The table distinguishes the app from the Sarvam services it calls.
 
-| Action | Data sent | Stays local |
+Try `ModuleNotFoundError: No module named 'pandas'`. The highlighted line preserves the name. Speech uses a fixed missing-module explanation and verification uses `python -m pip list`. Only an exact match for the demo module selects the recorded `httpx` briefing. This avoids reading arbitrary log strings aloud or guessing a distribution name from an import.
+
+| Action | Sent to Sarvam | Handled by the app |
 | --- | --- | --- |
 | Paste or sample a log | nothing | full log and matched line |
 | Upload `.txt` / `.log` / `.json` | nothing | report text |
 | Upload `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |
-| Upload `.pdf` with no key | nothing | PDF remains on device; fallback message shown |
+| Upload `.pdf` with no key | nothing | fallback message shown |
 | Translate `.txt` / `.md` / `.log` with a key | document bytes to `/translate/document/jobs` | diagnosis and identifiers restored locally |
 | Translate a document with no key | nothing | local transliteration fallback |
 | Transliterate | prose segments via `/transliterate`; Latin identifiers stay on the server and are stitched back | raw log |
@@ -285,11 +289,11 @@ The local Python service reads up to 12,000 characters and selects the first mat
 | Dictate | Incident recording via Saaras v4 and speech-to-text-translate | raw log except the already matched evidence line copied into the local note |
 | Ask | Question, generic diagnosis, language and at most the last exchange via Sarvam 105B Conversations | raw log |
 | Voice-agent turn | Question or reviewed audio, generic diagnosis and session history | raw log |
-| Content Studio | Diagnosis kind, language, evidence line and persona; optional spoken summary to Bulbul | full log |
+| Content Studio | Optional fixed spoken summary to Bulbul | diagnosis, evidence and persona |
 | Prism | Only predefined failure and report categories go to Prism. Optional 105B localization sends a stock briefing and category | raw identifiers in the JSON plan |
 | Cowork | English triage context, redacted evidence line, owner, severity and collaborator names via Sarvam 105B; when the language is not English, Mayura makes two Translate calls for `handoff_summary` and `escalation_notes` | full log; API key |
 | Stress harness | Optional live Mayura translation of a synthetic code-mixed `httpx` failure; secret probe and eval matrix stay local | sentinel secrets; API key |
-| Drop `.log` / `.txt` | nothing | raw log stays on this device for local diagnosis |
+| Drop `.log` / `.txt` | nothing | raw log parsed by the app |
 | Drop `.pdf` with a local key | PDF bytes to Document AI `/doc-ai/v1/job/parse` | diagnosis after text returns |
 | Listen | Selected AI answer and speech settings | raw log |
 | Static demo | nothing | everything |

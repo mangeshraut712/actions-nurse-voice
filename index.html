@@ -119,13 +119,13 @@
 <select id="sample"><option value="python">Python · Missing module</option><option value="typescript">TypeScript · Missing export</option><option value="npm">npm · Lockfile mismatch</option><option value="disk">Runner · Disk full</option><option value="unknown">Unknown failure</option></select>
 <div id="logDrop" class="drop-zone">
 <div id="log" tabindex="0" aria-label="Log excerpt"></div>
-<p id="dropHint" class="hint">Drop a .log, .txt or .pdf file here to analyze it. Logs stay local; a PDF uses Document AI when a key is configured.</p>
+<p id="dropHint" class="hint">Drop a .log, .txt or .pdf file here to analyze it. Remove secrets first. Hosted analysis sends the file to the app server.</p>
 </div>
-<div hidden id="custom"><label for="raw">Remove secrets and private details first.</label>
+<div hidden id="custom"><label for="raw">Remove secrets first. Hosted analysis sends your log to the app server.</label>
 <textarea id="raw" spellcheck="false" autocomplete="off" maxlength="12000" placeholder="Paste up to 12,000 characters"></textarea><button id="run">Analyze log →</button></div>
 <label for="report" id="uploadLabel">Upload build report</label>
 <input id="report" type="file" accept=".txt,.log,.json,.pdf,.md,text/plain,application/json,application/pdf,text/markdown">
-<p id="privacyNotice" class="hint">Text, log and JSON reports stay on this device. A PDF is sent to Sarvam Document AI only when the local server has an API key.</p>
+<p id="privacyNotice" class="hint">The app server parses text logs. Configured PDF analysis sends the PDF to Sarvam Document AI.</p>
 <div id="match" role="status"></div>
 <p id="diagnoseTelemetry" class="telemetry" hidden></p>
 <div class="row tools">
@@ -192,7 +192,7 @@
 </section>
 <section id="docTranslate" aria-labelledby="docTranslateTitle">
 <div class="row"><h2 id="docTranslateTitle">Document translation</h2><button id="runDocTranslate" type="button">Translate document</button></div>
-<p class="hint">Translate a <code>.txt</code>, <code>.log</code> or <code>.md</code> build note with Sarvam Document Translation jobs. Without a key the file stays on this device.</p>
+<p class="hint">Translate a <code>.txt</code>, <code>.log</code> or <code>.md</code> build note with Sarvam Document Translation jobs. With live translation, Sarvam receives the file.</p>
 <label for="docSource">Source language</label>
 <select id="docSource"></select>
 <label for="docTarget">Target language</label>
@@ -294,5 +294,5 @@
 </ol>
 </section>
 </section>
-<footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> <span id="footerText">Logs stay on this device. Briefing playback sends a prewritten explanation to Sarvam. Check AI suggestions before acting.</span></footer>
+<footer><svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1L2 4v5q0 6 7 10 7-4 7-10V4Z M5 9l3 3 5-6"/></svg> <span id="footerText">Hosted analysis sends logs to the app server. Briefing playback sends a prewritten explanation to Sarvam. Check AI suggestions before acting.</span></footer>
 </main></body></html>

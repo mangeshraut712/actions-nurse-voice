@@ -17,12 +17,12 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, UI, public_copy
+from copybook import CODE_TO_LANG, LANGUAGE_CODES, LANGUAGES, PROMPTS, SCRIPTS, SPEECH_SCRIPTS, UI, public_copy
 from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers, split_translate_tokens)
 from rules import clean_log_line, diagnose
-from triage import (CATEGORIES, CHECKS, COMMANDS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
+from triage import (CATEGORIES, CHECKS, commands_for, evidence_line, scripts_for, speech_kind, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
@@ -176,7 +176,7 @@ def dispatch_with_receipt(route, data):
 @lru_cache(maxsize=50)
 def synthesize(kind, lang):
     key, config = settings()
-    return speak_text(SCRIPTS[kind][lang], lang, key, config)
+    return speak_text(SPEECH_SCRIPTS[kind][lang], lang, key, config)
 
 
 def speak_text(text, lang, key, config):
@@ -710,7 +710,7 @@ def analyze_document(filename, content, encoding, lang, log):
     if lang not in LANGUAGES:
         raise ValueError
     name = filename.lower()
-    notice = ("Text, log and JSON reports are parsed on this device. "
+    notice = ("Text, log and JSON reports are parsed on the app server. "
               "A PDF is sent to Sarvam Document AI only when a local API key is configured.")
     if name.endswith((".txt", ".log", ".json", ".md", ".markdown")):
         if encoding == "base64":
@@ -723,7 +723,7 @@ def analyze_document(filename, content, encoding, lang, log):
         if not text.strip() or len(text) > 12000:
             raise ValueError
         kind, line = diagnose(text)
-        return {"kind": kind, "line": line, "scripts": SCRIPTS[kind], "log": text,
+        return {"kind": kind, "line": line, "scripts": scripts_for(kind, evidence_line(text, line)), "log": text,
                 "source": "local", "filename": filename, "notice": notice, "privacy": "local"}
     if name.endswith(".pdf"):
         try:
@@ -731,7 +731,7 @@ def analyze_document(filename, content, encoding, lang, log):
         except VoiceError:
             return {"kind": "unknown", "line": None, "scripts": SCRIPTS["unknown"],
                     "source": "fallback", "filename": filename, "privacy": "local",
-                    "notice": ("No local Sarvam API key is configured, so the PDF stayed on this device. "
+                    "notice": ("The app server received the PDF. No key was configured, so Document AI was skipped. "
                                "Paste extracted text or upload a .txt, .log or .json report instead.")}
         if encoding != "base64" or not isinstance(content, str):
             raise ValueError
@@ -740,7 +740,7 @@ def analyze_document(filename, content, encoding, lang, log):
             raise ValueError
         text, job_id = parse_pdf(pdf_bytes, lang)
         kind, line = diagnose(text)
-        return {"kind": kind, "line": line, "scripts": SCRIPTS[kind], "log": text,
+        return {"kind": kind, "line": line, "scripts": scripts_for(kind, evidence_line(text, line)), "log": text,
                 "source": "document-ai", "filename": filename, "job_id": job_id,
                 "notice": notice, "privacy": "document-ai"}
     raise ValueError
@@ -752,7 +752,7 @@ def diagnosis_payload(log):
     if len(log) > 12000:
         raise ValueError("log must be at most 12000 characters")
     kind, line = diagnose(log)
-    return {"kind": kind, "line": line, "scripts": SCRIPTS[kind],
+    return {"kind": kind, "line": line, "scripts": scripts_for(kind, evidence_line(log, line)),
             "prompts": PROMPTS, "ui": UI, "languages": LANGUAGES}
 
 
@@ -778,7 +778,7 @@ def diagnose_request(data):
         else:
             raise ValueError("provide a non-empty log or text field")
     payload = diagnosis_payload(log)
-    payload["scripts"] = dict(SCRIPTS[payload["kind"]])
+    payload["scripts"] = dict(payload["scripts"])
     live = False
     model = "local-rules"
     if "lang" in data and data["lang"] not in (None, ""):
@@ -956,7 +956,7 @@ def translate_document(filename, content, encoding, source, target):
     if not keyed():
         result = local_document_translation(text, source_lang, target_lang)
         result.update({"filename": filename, "job_id": None,
-                       "notice": "No local Sarvam API key is configured, so the document stayed on this device."})
+                       "notice": "The app server received the document. No key was configured, so live translation was skipped."})
         return result
     try:
         return live_translate_document(filename, text, raw, name, source_code, target_code,
@@ -964,7 +964,7 @@ def translate_document(filename, content, encoding, source, target):
     except VoiceError:
         result = local_document_translation(text, source_lang, target_lang)
         result.update({"filename": filename, "job_id": None,
-                       "notice": "Sarvam Document Translation was unavailable, so the document stayed on this device."})
+                       "notice": "Live translation failed. Sarvam may have received the file before the failure."})
         return result
 
 
@@ -1030,6 +1030,21 @@ def speak_if_ready(text, lang):
         return None
 
 
+def reject_sample_leak(speech, generated):
+    """Keep the stock demo package out of unrelated missing-module advice."""
+    if speech != "python-module":
+        return
+    # Scan actual text, so JSON escapes never become part of a package name.
+    # An Indic suffix is separate, but pytest-httpx and httpx.api are names.
+    if isinstance(generated, str):
+        names = re.findall(r"[a-z0-9_]+(?:[.-][a-z0-9_]+)*", generated.lower())
+        if "httpx" in names:
+            raise VoiceError("answer")
+    elif isinstance(generated, (dict, list)):
+        for item in generated.values() if isinstance(generated, dict) else generated:
+            reject_sample_leak(speech, item)
+
+
 def voice_agent_turn(lang, kind, question, audio, session, cancel):
     if lang not in LANGUAGES:
         raise ValueError
@@ -1046,7 +1061,7 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
         else:
             raise VoiceError("setup")
     spoken_question = (question or transcript or "").strip()
-    if kind not in SCRIPTS:
+    if kind not in SPEECH_SCRIPTS:
         raise ValueError
     if not spoken_question or len(spoken_question) > 500:
         raise ValueError
@@ -1081,8 +1096,8 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
                 "You are a hands-free CI triage voice agent. Return JSON only with keys "
                 "answer and next_checks. answer is two short spoken sentences under 300 characters. "
                 "next_checks is an array of up to three safe inspection steps. "
-                "Keep identifiers such as httpx, TS2305, ENOSPC and package.json in Latin script. "
-                "Never request raw logs or secrets. Evidence clue: " + SCRIPTS[kind]["en"]
+                "Keep technical identifiers in Latin script. Never invent package names. "
+                "Never request raw logs or secrets. Evidence clue: " + SPEECH_SCRIPTS[kind]["en"]
             )
             messages = [{"role": "system", "content": prompt}]
             for item in history[-4:]:
@@ -1096,7 +1111,8 @@ def voice_agent_turn(lang, kind, question, audio, session, cancel):
                 raw_answer = obj["choices"][0]["message"]["content"].strip()
             except (TypeError, KeyError, AttributeError, IndexError):
                 raise VoiceError("answer") from None
-            parsed = parse_agent_json(raw_answer) or {"answer": raw_answer[:500], "next_checks": CHECKS[kind][:2]}
+            parsed = parse_agent_json(raw_answer) or {"answer": raw_answer[:500], "next_checks": CHECKS["python" if kind == "python-module" else kind][:2]}
+            reject_sample_leak(kind, parsed)
             reply = {**parsed, "kind": kind, "lang": lang, "mode": "live", "turns": len(history) + 1}
         except VoiceError:
             reply = voice_agent_reply(kind, lang, spoken_question, history)
@@ -1344,7 +1360,8 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["telemetry"] = telemetry_payload("offline-copybook", latency, False)
         return workspace
     try:
-        allowed_commands = "; ".join(COMMANDS.get(workspace["kind"], COMMANDS["unknown"]))
+        commands = commands_for(workspace["kind"], workspace["evidence_line"])
+        allowed_commands = "; ".join(commands)
         prompt = (
             "You are a CI Readback teammate coordinating a CI incident. "
             "Return JSON only with keys handoff_summary, escalation_notes and checklist. "
@@ -1352,7 +1369,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             "handoff_summary is two short English sentences. "
             "escalation_notes is one English sentence naming the owner and severity. "
             "checklist is an array of objects with owner, action, command and priority. "
-            "Keep identifiers such as httpx, pytest, TS2305, ENOSPC and file paths in Latin script. "
+            "Keep technical identifiers in Latin script. Never invent package names. "
             "Never request secrets or the full raw log. "
             f"Failure kind: {workspace['kind']}. "
             f"Use only commands appropriate for this kind. Preferred commands: {allowed_commands}. "
@@ -1366,7 +1383,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         body = json.dumps(dict(
             model="sarvam-105b-conversations",
             messages=[{"role": "system", "content": prompt},
-                      {"role": "user", "content": SCRIPTS[workspace["kind"]]["en"]}],
+                      {"role": "user", "content": scripts_for(workspace["kind"], workspace["evidence_line"])["en"]}],
             max_tokens=700,
             temperature=0.2,
         )).encode()
@@ -1381,6 +1398,8 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             parsed = _cowork_chat(body, timeout=min(COWORK_CHAT_TIMEOUT, remaining))
         if not parsed:
             raise VoiceError("answer")
+        variant = speech_kind(workspace["kind"], workspace["evidence_line"])
+        reject_sample_leak(variant, parsed)
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
         mayura_used = False
@@ -1393,6 +1412,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
             mayura_used = handoff_ok
             mayura_live = handoff_ok or escalation_ok
+        reject_sample_leak(variant, [handoff, escalation])
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
         if parsed.get("checklist"):
@@ -1406,7 +1426,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
                     "owner": live.get("owner") or item["owner"],
                     "action": live.get("action") or item["action"],
                     "command": python_safe_command(
-                        workspace["kind"], live.get("command"), item["command"]
+                        workspace["kind"], live.get("command") if live.get("command") in commands else None, item["command"]
                     ),
                     "priority": live.get("priority") or item["priority"],
                 })
@@ -1525,6 +1545,7 @@ def prism_diagnose(log, report, lang):
                     parsed = {"answer": data["briefing"].strip()[:500],
                               "next_checks": [item.strip()[:200] for item in checks if isinstance(item, str) and item.strip()][:4]}
             if parsed:
+                reject_sample_leak(speech_kind(plan["kind"], plan["evidence_line"]), parsed)
                 plan["briefing"] = parsed["answer"]
                 if parsed["next_checks"]:
                     plan["next_checks"] = parsed["next_checks"]
@@ -1735,7 +1756,7 @@ def dispatch(route, data):
         return diagnose_request(data)
     if route == "/speak" and set(data) == {"kind", "lang"}:
         kind, lang = data["kind"], data["lang"]
-        if kind not in SCRIPTS or lang not in SCRIPTS[kind]:
+        if kind not in SPEECH_SCRIPTS or lang not in SPEECH_SCRIPTS[kind]:
             raise ValueError
         with lock:
             return synthesize(kind, lang)
