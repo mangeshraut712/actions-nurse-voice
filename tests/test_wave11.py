@@ -2,9 +2,11 @@
 import base64
 import io
 import json
+import struct
 import subprocess
 import threading
 import unittest
+import wave
 from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
@@ -18,7 +20,31 @@ import gateway
 import server
 
 LOG = "Run pytest\nModuleNotFoundError: No module named 'httpx'\nProcess completed with exit code 2."
-WAV = b"RIFF" + (56).to_bytes(4, "little") + b"WAVE" + bytes(48)
+def make_wav(seconds=0.2, rate=8000):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(rate)
+        clip.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
+def make_float_wav(seconds=0.2, rate=8000):
+    frames = int(rate * seconds)
+    data = b"\x00\x00\x00\x00" * frames
+    fmt = struct.pack("<HHIIHH", 3, 1, rate, rate * 4, 4, 32)
+    payload = b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", len(data)) + data
+    return b"RIFF" + struct.pack("<I", len(payload)) + payload
+
+
+def make_mp3(frames=8):
+    # MPEG-1 Layer III, 128 kbps, 44.1 kHz, no padding. Frame length is 417 bytes.
+    header = bytes([0xFF, 0xFB, 0x90, 0x00])
+    return (header + bytes(413)) * frames
+
+
+WAV = make_wav()
 WAV_B64 = base64.b64encode(WAV).decode()
 HOMEPAGES = (ROOT / "public" / "index.html", ROOT / "index.html")
 
@@ -255,6 +281,17 @@ class ContentStudioLiveTests(unittest.TestCase):
             data = server.list_studio_voices()
         self.assertEqual(data["mode"], "offline")
         self.assertEqual(data["voices"], [])
+
+    def test_reference_clips_enforce_the_fifteen_second_limit(self):
+        server.decode_clone_audio(base64.b64encode(make_wav(1)).decode())
+        server.decode_clone_audio(base64.b64encode(make_float_wav(1)).decode())
+        server.decode_clone_audio(base64.b64encode(make_mp3(8)).decode())
+        with self.assertRaises(ValueError):
+            server.decode_clone_audio(base64.b64encode(make_wav(16)).decode())
+        with self.assertRaises(ValueError):
+            server.decode_clone_audio(base64.b64encode(make_float_wav(16)).decode())
+        with self.assertRaises(ValueError):
+            server.decode_clone_audio(base64.b64encode(make_mp3(700)).decode())
 
     def test_clone_requires_exactly_one_voice_source(self):
         with self.assertRaises(ValueError):

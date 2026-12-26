@@ -440,6 +440,98 @@ def list_studio_voices():
                 "notice": "Content Studio voice listing was unavailable, so the local empty library was used."}
 
 
+def wav_duration_seconds(audio):
+    """Read WAV duration from RIFF chunks, including IEEE-float files."""
+    if len(audio) < 44 or audio[0:4] != b"RIFF" or audio[8:12] != b"WAVE":
+        raise ValueError("ref_audio must be a readable WAV clip")
+    offset = 12
+    byte_rate = None
+    data_size = None
+    while offset + 8 <= len(audio):
+        chunk_id = audio[offset:offset + 4]
+        chunk_size = int.from_bytes(audio[offset + 4:offset + 8], "little")
+        start = offset + 8
+        end = start + chunk_size
+        if end > len(audio):
+            break
+        if chunk_id == b"fmt " and chunk_size >= 16:
+            byte_rate = int.from_bytes(audio[start + 8:start + 12], "little")
+        elif chunk_id == b"data":
+            data_size = chunk_size
+        offset = end + (chunk_size & 1)
+    if not byte_rate or data_size is None:
+        raise ValueError("ref_audio must be a readable WAV clip")
+    return data_size / float(byte_rate)
+
+
+MP3_BITRATES = {
+    (3, 3): (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+    (3, 2): (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+    (3, 1): (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    (2, 3): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    (2, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (2, 1): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (0, 3): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    (0, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (0, 1): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+MP3_SAMPLE_RATES = {
+    3: (44100, 48000, 32000),
+    2: (22050, 24000, 16000),
+    0: (11025, 12000, 8000),
+}
+
+
+def mp3_duration_seconds(audio):
+    offset = 0
+    if audio.startswith(b"ID3") and len(audio) >= 10:
+        size = ((audio[6] & 0x7F) << 21) | ((audio[7] & 0x7F) << 14) | ((audio[8] & 0x7F) << 7) | (audio[9] & 0x7F)
+        offset = 10 + size
+    duration = 0.0
+    frames = 0
+    while offset + 4 <= len(audio):
+        header = int.from_bytes(audio[offset:offset + 4], "big")
+        if (header >> 21) != 0x7FF:
+            offset += 1
+            continue
+        version = (header >> 19) & 0x3
+        layer = (header >> 17) & 0x3
+        bitrate_index = (header >> 12) & 0xF
+        rate_index = (header >> 10) & 0x3
+        padding = (header >> 9) & 0x1
+        if version == 1 or layer == 0 or bitrate_index in (0, 15) or rate_index == 3:
+            offset += 1
+            continue
+        bitrate = MP3_BITRATES[(version, layer)][bitrate_index] * 1000
+        sample_rate = MP3_SAMPLE_RATES[version][rate_index]
+        if layer == 3:
+            frame_len = (12 * bitrate // sample_rate + padding) * 4
+            samples = 384
+        elif layer == 2:
+            frame_len = 144 * bitrate // sample_rate + padding
+            samples = 1152
+        else:
+            coeff = 144 if version == 3 else 72
+            frame_len = coeff * bitrate // sample_rate + padding
+            samples = 1152 if version == 3 else 576
+        if frame_len < 4:
+            offset += 1
+            continue
+        duration += samples / float(sample_rate)
+        frames += 1
+        offset += frame_len
+        if duration > 15:
+            return duration
+    if not frames:
+        raise ValueError("ref_audio must be a readable MP3 clip")
+    return duration
+
+
+def reject_long_clip(duration):
+    if duration > 15:
+        raise ValueError("ref_audio must be at most 15 seconds")
+
+
 def decode_clone_audio(encoded):
     if not isinstance(encoded, str):
         raise ValueError("ref_audio must be base64 WAV or MP3")
@@ -447,18 +539,10 @@ def decode_clone_audio(encoded):
     if len(audio) > 10_000_000 or len(audio) < 44:
         raise ValueError("ref_audio must be a WAV or MP3 clip of at most 10MB")
     if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE":
-        try:
-            with wave.open(io.BytesIO(audio), "rb") as clip:
-                rate = clip.getframerate() or 1
-                duration = clip.getnframes() / float(rate)
-            if duration > 15:
-                raise ValueError("ref_audio must be at most 15 seconds")
-        except ValueError:
-            raise
-        except (wave.Error, EOFError, ZeroDivisionError):
-            pass
+        reject_long_clip(wav_duration_seconds(audio))
         return audio, "wav", "audio/wav"
     if audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0):
+        reject_long_clip(mp3_duration_seconds(audio))
         return audio, "mp3", "audio/mpeg"
     raise ValueError("ref_audio must be WAV or MP3")
 
