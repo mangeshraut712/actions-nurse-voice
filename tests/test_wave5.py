@@ -51,7 +51,7 @@ class Wave5UiTests(unittest.TestCase):
         self.assertIn("applyStudioBrief", app)
         self.assertIn("showPagerSample", app)
         self.assertIn("seedPagerAnalysis", app)
-        self.assertIn("beforePager", app)
+        self.assertNotIn("await analyze(PAGER_LOG)", app)
         self.assertIn("AudioContext", app)
         self.assertNotIn("api.sarvam.ai", app)
         self.assertIn("#runPagerDemo", css)
