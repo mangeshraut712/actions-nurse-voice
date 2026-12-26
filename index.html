@@ -29,6 +29,38 @@
 </div>
 <p id="demoStatus" class="hint" role="status">One click runs diagnose, translation, Bulbul readback and a Cowork incident brief.</p>
 </section>
+<section id="pagerDemo" class="pager-demo" tabindex="-1" hidden aria-labelledby="pagerDemoTitle">
+<div class="row"><h2 id="pagerDemoTitle">2:07 AM pager incident</h2><small id="pagerDemoBadge" class="badge">demo</small></div>
+<p id="pagerDemoNotice" class="hint" role="status"></p>
+<div class="demo-player">
+<button id="demoPlay" type="button" disabled aria-label="Play Bulbul readback">▶</button>
+<canvas id="demoWave" width="640" height="72" aria-hidden="true"></canvas>
+<audio id="demoAudio"></audio>
+</div>
+<p id="readbackSource" class="hint"></p>
+<p id="pagerReadback" class="pager-readback" lang="en"></p>
+<p id="jobTermNotice" role="status" hidden><strong>Check the Hindi wording.</strong> The translation uses <span lang="hi">नौकरी</span> (employment). Here “job” means a CI task. The spoken script uses <span lang="hi">जॉब</span>. Expand the comparison to see the original translation.</p>
+<details id="translationComparison" hidden>
+<summary>Compare with live Mayura translation</summary>
+<p id="pagerTranslation" class="pager-readback"></p>
+</details>
+<details class="run-receipt" id="receiptDetails">
+<summary>What ran live <strong id="receiptCount"></strong></summary>
+<ul id="receiptRows"></ul>
+<p>Live times add up provider responses per model and step. Other times measure app requests. A fallback can follow a live response.</p>
+<p id="receiptPrivacy"></p>
+</details>
+<div class="pager-split">
+<div>
+<h3>Failing log</h3>
+<pre id="pagerLog" class="syntax-log" tabindex="0"></pre>
+</div>
+<div>
+<h3>Unified diff patch</h3>
+<pre id="pagerDiff" class="syntax-diff" tabindex="0"></pre>
+</div>
+</div>
+</section>
 <section id="pipeline" class="pipeline" aria-labelledby="pipelineTitle">
 <div class="row"><h2 id="pipelineTitle">Sarvam AI pipeline</h2><small id="pipelineMode">11 steps</small></div>
 <p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Voice Agents, Dictate, Content Studio and Cowork are CI Readback workflows built with the APIs shown.</p>
@@ -73,38 +105,6 @@
 <p id="pipelineDrawerModel"></p>
 <p id="pipelineDrawerEndpoint"></p>
 </aside>
-</section>
-<section id="pagerDemo" class="pager-demo" hidden aria-labelledby="pagerDemoTitle">
-<div class="row"><h2 id="pagerDemoTitle">2:07 AM pager incident</h2><small id="pagerDemoBadge" class="badge">demo</small></div>
-<p id="pagerDemoNotice" class="hint" role="status"></p>
-<details class="run-receipt" id="receiptDetails">
-<summary>What ran live <strong id="receiptCount"></strong></summary>
-<ul id="receiptRows"></ul>
-<p>Live times add up provider responses per model and step. Other times measure app requests. A fallback can follow a live response.</p>
-<p id="receiptPrivacy"></p>
-</details>
-<div class="pager-split">
-<div>
-<h3>Failing log</h3>
-<pre id="pagerLog" class="syntax-log" tabindex="0"></pre>
-</div>
-<div>
-<h3>Unified diff patch</h3>
-<pre id="pagerDiff" class="syntax-diff" tabindex="0"></pre>
-</div>
-</div>
-<div class="demo-player">
-<button id="demoPlay" type="button" disabled aria-label="Play Bulbul readback">▶</button>
-<canvas id="demoWave" width="640" height="72" aria-hidden="true"></canvas>
-<audio id="demoAudio"></audio>
-</div>
-<p id="readbackSource" class="hint"></p>
-<p id="pagerReadback" class="pager-readback" lang="en"></p>
-<p id="jobTermNotice" role="status" hidden><strong>Check the Hindi wording.</strong> The translation uses <span lang="hi">नौकरी</span> (employment). Here “job” means a CI task. The spoken script uses <span lang="hi">जॉब</span>. Expand the comparison to see the original translation.</p>
-<details id="translationComparison" hidden>
-<summary>Compare with live Mayura translation</summary>
-<p id="pagerTranslation" class="pager-readback"></p>
-</details>
 </section>
 <div class="grid">
 <section class="input">
