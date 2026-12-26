@@ -24,7 +24,7 @@ LOCAL_ROUTES = {"/diagnose", "/status", "/eval-summary", "/copybook", "/prism/di
                 "/content-studio/brief", "/transliterate", "/translate-document",
                 "/voice-agent/turn", "/cowork", "/stress-test"}
 LARGE_ROUTES = {"/transcribe", "/dictate", "/analyze-document", "/doc-parse",
-                "/document-ai", "/translate-document", "/voice-agent/turn"}
+                "/document-ai", "/translate-document", "/voice-agent/turn", "/voice-clone"}
 hits = {}
 rate_lock = threading.Lock()
 
@@ -37,7 +37,10 @@ def client_ip(headers, fallback="unknown"):
 
 
 def payload_limit(route):
-    return 2700000 if server.canonical_route(route) in LARGE_ROUTES or route in LARGE_ROUTES else 65536
+    path = server.canonical_route(route)
+    if path == "/voice-clone" or route in {"/voice-clone", "/api/voice-clone"}:
+        return 14_000_000
+    return 2700000 if path in LARGE_ROUTES or route in LARGE_ROUTES else 65536
 
 
 def allow_live_request(ip, route):
@@ -110,6 +113,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self.send_data(server.eval_summary())
         if path in ("/api/copybook", "/copybook"):
             return self.send_data(server.public_copy())
+        if path in ("/api/voices", "/voices"):
+            try:
+                result, receipt = server.get_with_receipt(path)
+            except server.VoiceError as exc:
+                code = 429 if str(exc) == "limit" else 503
+                return self.send_data({"error": str(exc)}, code)
+            except Exception:
+                return self.send_data({"error": "service"}, 503)
+            return self.send_data(result, receipt=receipt)
         return self.send_data({"error": "invalid"}, 404)
 
     def do_POST(self):

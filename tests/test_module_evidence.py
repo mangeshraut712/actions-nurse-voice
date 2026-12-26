@@ -60,7 +60,10 @@ class ModuleEvidence(TestCase):
     @patch('server.keyed', return_value=True)
     def test_model_cannot_reintroduce_sample(self, _):
         data = dict(log=ERROR, lang='en')
-        with patch('server._cowork_chat', return_value={'handoff_summary': 'Install httpx.'}):
+        with patch('server._cowork_chat', return_value={'handoff_summary': 'Install httpx.'}), \
+                patch('server.managed_agents_status', return_value={
+                    'managed_agents_connected': False, 'managed_agents_count': 0,
+                    'managed_agents_mode': 'offline'}):
             workspace = server.dispatch('/api/cowork', data)
             self.assertEqual(workspace['mode'], 'offline')
             self.assertNotIn('httpx', json.dumps(workspace))

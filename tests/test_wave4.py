@@ -37,7 +37,16 @@ PRODUCTS = [
 ]
 
 
+OFFLINE_AGENTS = {"managed_agents_connected": False, "managed_agents_count": 0,
+                  "managed_agents_mode": "offline"}
+
+
 class CoworkWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch("server.managed_agents_status", return_value=dict(OFFLINE_AGENTS))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_offline_workspace_assigns_checklist_and_preserves_identifiers(self):
         with patch("server.keyed", return_value=False), patch("server.request_json") as request:
             data = server.dispatch("/api/cowork", PAYLOAD)
@@ -308,6 +317,9 @@ class CoworkWorkspaceTests(unittest.TestCase):
 
 class CoworkHandlerTests(unittest.TestCase):
     def setUp(self):
+        patcher = patch("server.managed_agents_status", return_value=dict(OFFLINE_AGENTS))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         gateway.reset_rate_limit()
         self.addCleanup(gateway.reset_rate_limit)
         self.api = server.ThreadingHTTPServer(("127.0.0.1", 0), gateway.GatewayHandler)

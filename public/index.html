@@ -32,7 +32,7 @@
 <summary>60-Second Judge Check</summary>
 <ol>
 <li>Run a sample in English or any of the 9 Indian languages with <strong>Run 2:07 AM Live Demo</strong>.</li>
-<li>Open <strong>What ran live</strong> and inspect Token Factory, Prism, Mayura and Bulbul step evidence, including token counts when Sarvam returns them.</li>
+<li>Open <strong>What ran live</strong> and inspect Token Factory, Prism, Voice Agents, Content Studio, Cowork, Mayura and Bulbul step evidence, including token counts when Sarvam returns them.</li>
 <li>Export the redacted <strong>Download receipt (.json)</strong> or the <strong>Download .md</strong> handoff.</li>
 </ol>
 </details>
@@ -58,7 +58,7 @@
 <p>Live times add up provider responses per model and step. Other times measure app requests. A fallback can follow a live response.</p>
 <p id="receiptPrivacy"></p>
 <button type="button" id="downloadReceipt">Download receipt (.json)</button>
-<p>Snapshot of this demo so far. Token Factory serves Prism and 105B. Each response counts once. Token counts appear only when Sarvam returns usage.</p>
+<p>Snapshot of this demo so far. Token Factory records open-weight models such as gemma4 on POST /v2/chat/completions. Each response counts once. Token counts appear only when Sarvam returns usage.</p>
 </details>
 <div class="pager-split">
 <div>
@@ -73,7 +73,7 @@
 </section>
 <section id="pipeline" class="pipeline" aria-labelledby="pipelineTitle">
 <div class="row"><h2 id="pipelineTitle">Sarvam AI pipeline</h2><small id="pipelineMode">11 steps</small></div>
-<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Voice Agents, Dictate, Content Studio and Cowork are CI Readback workflows built with the APIs shown.</p>
+<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Dictate is a CI Readback workflow built with Saaras. Voice Agents, Content Studio and Cowork call their named Sarvam APIs when a key is configured.</p>
 <div class="pipeline-board">
 <svg id="pipelineEdges" class="pipeline-edges" viewBox="0 0 1000 280" preserveAspectRatio="none" aria-hidden="true">
 <path class="edge" d="M120 70 C 220 70, 220 70, 310 70"/>
@@ -238,12 +238,24 @@
 <div class="row tools">
 <button id="downloadStudio" type="button" disabled>Download Markdown</button>
 <button id="downloadStudioAudio" type="button" disabled>Download WAV</button>
+<button id="listStudioVoices" type="button">List saved voices</button>
 </div>
+<label for="studioVoiceId">Saved voice ID</label>
+<input id="studioVoiceId" type="text" maxlength="80" autocomplete="off" placeholder="svc-… from Content Studio">
+<label for="studioRefAudio">Or a reference clip (WAV/MP3, 15 seconds max)</label>
+<input id="studioRefAudio" type="file" accept="audio/wav,audio/mpeg,.wav,.mp3">
+<div class="row tools">
+<button id="cloneStudioVoice" type="button">Synthesize cloned readback</button>
+</div>
+<audio id="studioCloneAudio" controls></audio>
+<p id="studioVoices" class="hint" hidden></p>
 <div id="studioNotice" role="status"></div>
 </section>
 <section id="prism" aria-labelledby="prismTitle">
 <div class="row"><h2 id="prismTitle">Sarvam Prism</h2><button id="runPrism" type="button">Build remediation plan</button></div>
-<p class="hint">Correlate the pasted CI log, an optional uploaded report and deterministic rules into a structured JSON remediation plan.</p>
+<p class="hint">Correlate the pasted CI log, an optional uploaded report and deterministic rules into a structured JSON remediation plan. Live mode also asks a Token Factory open-weight model to verify the first fix.</p>
+<label for="prismFactoryModel">Token Factory model</label>
+<select id="prismFactoryModel"><option value="gemma4" selected>gemma4</option><option value="glm5.3-flash">glm5.3-flash</option><option value="glm5.3">glm5.3</option><option value="deepseekv4.1-flash-1017">deepseekv4.1-flash-1017</option></select>
 <label for="prismReport">Optional report text</label>
 <textarea id="prismReport" rows="3" maxlength="12000" spellcheck="false" placeholder="Paste extracted report text to correlate"></textarea>
 <label for="prismPlan">Remediation plan</label>
@@ -252,7 +264,7 @@
 </section>
 <section id="cowork" aria-labelledby="coworkTitle">
 <div class="row"><h2 id="coworkTitle">Cowork</h2><button id="runCowork" type="button">Open Cowork workspace</button></div>
-<p class="hint">The CI Readback Cowork workflow turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B and Mayura Translate. Offline mode uses the reviewed copybook.</p>
+<p class="hint">The CI Readback Cowork workflow turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B, Mayura Translate, and Cowork Managed Agents (GET /v2/agents). Offline mode uses the reviewed copybook.</p>
 <label for="coworkOwner">Incident owner</label>
 <input id="coworkOwner" type="text" maxlength="40" value="on-call" autocomplete="off">
 <label for="coworkSeverity">Severity</label>

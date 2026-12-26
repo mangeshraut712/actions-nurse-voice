@@ -1143,6 +1143,60 @@ $('runStudio').onclick = async () => {
   }
 };
 $('downloadStudio').onclick = () => downloadText(studioFile, $('studioMarkdown').value, 'text/markdown');
+async function listStudioVoices() {
+  if (!$('studioVoices')) return;
+  $('studioVoices').hidden = false;
+  if (!live) {
+    $('studioVoices').textContent = 'Keyless mode lists no Content Studio voices.';
+    return {voices:[], total:0, mode:'offline'};
+  }
+  const res = await fetch('/api/voices');
+  const data = await res.json();
+  const names = (data.voices || []).map(item => item.name || item.id).filter(Boolean);
+  $('studioVoices').textContent = data.mode === 'live'
+    ? ('Saved Content Studio voices: '+(data.total ?? names.length)+(names.length ? ' · '+names.join(', ') : ''))
+    : (data.notice || 'Content Studio voices stayed offline.');
+  pulseProduct('content-studio', data.latency_ms, data.mode === 'live' ? 'live' : 'offline');
+  return data;
+}
+if ($('listStudioVoices')) $('listStudioVoices').onclick = () => listStudioVoices().catch(() => {
+  $('studioNotice').textContent = 'Could not list Content Studio voices.';
+});
+if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
+  const spoken = ($('studioMarkdown').value || '').split('\n').find(line => line.trim()) || 'Check the failing CI step.';
+  const text = spoken.replace(/^#+\s*/, '').slice(0, 240);
+  const voiceId = ($('studioVoiceId')?.value || '').trim();
+  const file = $('studioRefAudio')?.files?.[0];
+  try {
+    let refAudio = null;
+    if (!voiceId && file) {
+      refAudio = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || '').split(',').pop());
+        reader.onerror = () => reject(Error('clip'));
+        reader.readAsDataURL(file);
+      });
+    }
+    if (!voiceId && !refAudio) {
+      $('studioNotice').textContent = 'Enter a saved voice ID or choose a reference clip.';
+      return;
+    }
+    const payload = {text, language_code: lang === 'en' ? 'en-IN' : lang+'-IN'};
+    if (voiceId) payload.voice_id = voiceId;
+    else payload.ref_audio = refAudio;
+    const data = live
+      ? await (await post('/api/voice-clone', payload)).json()
+      : {mode:'offline', audio:null, notice:'Keyless mode skips cloned-voice synthesis.'};
+    if (data.audio && $('studioCloneAudio')) {
+      const binary = Uint8Array.from(atob(data.audio), c => c.charCodeAt(0));
+      $('studioCloneAudio').src = URL.createObjectURL(new Blob([binary], {type:'audio/wav'}));
+    }
+    pulseProduct('content-studio', data.latency_ms, data.mode === 'live' ? 'live' : 'offline');
+    $('studioNotice').textContent = data.notice || (data.mode === 'live' ? 'Cloned-voice readback ready.' : 'Cloned-voice synthesis stayed offline.');
+  } catch {
+    $('studioNotice').textContent = 'Could not synthesize the cloned-voice readback.';
+  }
+};
 $('downloadStudioAudio').onclick = () => {
   if (!studioAudio) return;
   const binary = Uint8Array.from(atob(studioAudio), c => c.charCodeAt(0));
@@ -1156,7 +1210,7 @@ $('runPrism').onclick = async () => {
   if (!currentLog.trim()) return $('prismNotice').textContent = 'Analyze a log first.';
   try {
     const data = live
-      ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang})).json()
+      ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang, model: $('prismFactoryModel')?.value || 'gemma4'})).json()
       : localPrism(currentLog, $('prismReport').value);
     $('prismPlan').value = JSON.stringify(data, null, 2);
     showPrismEvidence(data);
@@ -1316,13 +1370,13 @@ const PIPELINE_PRODUCTS = {
   dictate: {name:'Dictate', role:'Turns an incident recording into a GitHub-ready note beside the matched evidence line.', model:'saaras:v4 plus POST /speech-to-text-translate', endpoint:'POST /api/dictate'},
   'document-ai': {name:'Document AI', role:'PDFs use Document AI. The app parses text logs without a model.', model:'POST /doc-ai/v1/job/parse', endpoint:'POST /api/analyze-document'},
   'sarvam-105b': {name:'Sarvam 105B', role:'Follow-up coaching, voice-agent triage and Cowork planning.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/ask'},
-  'token-factory': {name:'Token Factory', role:'Serves 105B and Prism inference. The evaluation harness is offline.', model:'POST /v2/chat/completions or /v2/systemone', endpoint:'POST /api/ask or /api/prism/diagnose'},
+  'token-factory': {name:'Token Factory', role:'Open-weight models on POST /v2/chat/completions, including gemma4 and glm5.3-flash. Prism still uses /v2/systemone.', model:'gemma4 · glm5.3-flash · glm5.3 · deepseekv4.1-flash-1017', endpoint:'POST /api/prism/diagnose'},
   prism: {name:'Sarvam Prism', role:'Builds a structured remediation plan from the CI log and optional report.', model:'sarvam-prism · POST /v2/systemone for reviewer routing', endpoint:'POST /api/prism/diagnose'},
   mayura: {name:'Mayura', role:'Translates the briefing while restoring Latin identifiers such as httpx.', model:'mayura:v1 · POST /translate', endpoint:'POST /api/translate'},
   bulbul: {name:'Bulbul', role:'Speaks the briefing and incident readback.', model:'bulbul:v4-flash · POST /text-to-speech', endpoint:'POST /api/speak'},
-  'voice-agents': {name:'Voice Agents', role:'Hands-free loop: Saaras → 105B Conversations → Bulbul.', model:'Saaras v4 → 105B Conversations → Bulbul v4-flash', endpoint:'POST /api/voice-agent/turn'},
-  'content-studio': {name:'Content Studio', role:'Writes a multilingual incident brief and optional spoken summary.', model:'Local brief plus optional Bulbul WAV', endpoint:'POST /api/content-studio/brief'},
-  cowork: {name:'Cowork', role:'Opens a collaborative incident workspace with checklist and team handoff.', model:'Sarvam 105B plus Mayura Translate', endpoint:'POST /api/cowork'}
+  'voice-agents': {name:'Voice Agents', role:'Hands-free loop: Saaras → Voice Agents (sarvam-105b-conversations) → Bulbul.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/voice-agent/turn'},
+  'content-studio': {name:'Content Studio', role:'Lists saved Content Studio voices and can synthesize a cloned-voice readback.', model:'GET /voices · POST /voices/clone', endpoint:'GET /api/voices · POST /api/voice-clone'},
+  cowork: {name:'Cowork', role:'Opens a collaborative incident workspace and lists deployed Managed Agents.', model:'GET https://chat.sarvamclaw.sarvam.ai/v2/agents plus 105B and Mayura', endpoint:'POST /api/cowork'}
 };
 const PAGER_LOG = [
   '2026-12-25T02:07:14Z  on-call pager: CI failed on main',
@@ -1478,7 +1532,9 @@ async function timed(label, fn) {
   return {value, ms: performance.now() - start, label};
 }
 async function demoFetch(route, body, signal) {
-  const res = await fetch(route, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal});
+  const res = body == null
+    ? await fetch(route, {method:'GET', signal})
+    : await fetch(route, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal});
   if (!res.ok) {
     let message = 'request failed';
     try { message = (await res.json()).error || message; } catch {}
@@ -1544,9 +1600,12 @@ async function playDemoAudio(blobOrUrl, signal) {
 // The pager receipt is scoped to one demo. It never stores the request body.
 const RECEIPT_ENDPOINTS = new Map([
   ['v2/systemone', {service:'Token Factory', models:['sarvam-prism']}],
-  ['v2/chat/completions', {service:'Token Factory', models:['sarvam-105b-conversations']}],
+  ['v2/chat/completions', {service:'Token Factory', models:['sarvam-105b-conversations','gemma4','glm5.3-flash','glm5.3','deepseekv4.1-flash-1017']}],
   ['translate', {service:'Sarvam', models:['mayura:v1', 'sarvam-translate:v1']}],
-  ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}]
+  ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}],
+  ['voices', {service:'Content Studio', models:['content-studio']}],
+  ['voices/clone', {service:'Content Studio', models:['voice-clone']}],
+  ['v2/agents', {service:'Cowork', models:['managed-agents']}]
 ]);
 function tokenCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -1572,9 +1631,12 @@ function providerRows(response) {
             !Number.isSafeInteger(data?.count) || data.count < 1 ||
             !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
         const tokenFactory = path === 'v2/systemone' || path === 'v2/chat/completions';
+        const provider = data.provider || (tokenFactory ? 'Sarvam Token Factory' :
+          (path === 'voices' || path === 'voices/clone' ? 'Sarvam Content Studio' :
+            (path === 'v2/agents' ? 'Sarvam Managed Agents' : 'Sarvam')));
         rows.push({
           path, name, count:data.count, ms:data.ms,
-          provider: tokenFactory ? 'Sarvam Token Factory' : 'Sarvam',
+          provider, method: path === 'voices' || path === 'v2/agents' ? 'GET' : 'POST',
           prompt_tokens: tokenFactory ? tokenCount(data.prompt_tokens) : null,
           completion_tokens: tokenFactory ? tokenCount(data.completion_tokens) : null,
           total_tokens: tokenFactory ? tokenCount(data.total_tokens) : null
@@ -1641,8 +1703,11 @@ function startReceipt(signal) {
         const {service} = RECEIPT_ENDPOINTS.get(item.path);
         count += item.count;
         const usage = usageLabel(item);
-        row('Live ×'+item.count, service+' · '+item.name+' · POST /'+item.path+' via '+route + (usage ? ' · '+usage : ''), item.ms+' ms',
-          {state:'Live', route, service, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
+        const shown = route === '/api/voice-agent/turn' && item.name === 'sarvam-105b-conversations'
+          ? 'Voice Agents' : service;
+        const method = item.method || 'POST';
+        row('Live ×'+item.count, shown+' · '+item.name+' · '+method+' /'+item.path+' via '+route + (usage ? ' · '+usage : ''), item.ms+' ms',
+          {state:'Live', route, service:shown, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
            provider:item.provider, latency_ms:item.ms, prompt_tokens:item.prompt_tokens,
            completion_tokens:item.completion_tokens, total_tokens:item.total_tokens});
       }
@@ -1755,7 +1820,7 @@ async function runPagerDemo() {
     }
     if (live) {
       try {
-        const prism = await timed('prism', () => requestStep('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang}).then(r => r.json()));
+        const prism = await timed('prism', () => requestStep('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang, model:'gemma4'}).then(r => r.json()));
         showPrismEvidence(prism.value);
         if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
         $('prismPlan').value = JSON.stringify(prism.value, null, 2);
@@ -1867,6 +1932,8 @@ async function runPagerDemo() {
         const studio = await timed('studio', () => requestStep('/api/content-studio/brief', {kind: diagnosis?.kind || 'python', lang: demoLang, evidence: "ModuleNotFoundError: No module named 'httpx'", line: diagnosis?.line || 8, persona:'calm', speak:false}).then(r => r.json()));
         pulseProduct('content-studio', studio.ms, studio.value.mode);
         applyStudioBrief(studio.value);
+        const voices = await timed('voices', () => requestStep('/api/voices', null).then(r => r.json()));
+        if (voices.value.mode === 'live') pulseProduct('content-studio', voices.ms, 'live');
       } catch {
         signal.throwIfAborted();
         liveFallbacks += 1;

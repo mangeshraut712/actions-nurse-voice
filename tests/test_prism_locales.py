@@ -27,13 +27,18 @@ class PrismLocales(unittest.TestCase):
                 "type": "choice", "choice": "dependencies", "confidence": 0.91}}},
             {"choices": [{"message": {"content": json.dumps({
                 "briefing": "httpx नहीं मिला।", "next_checks": ["pip show httpx"]})}}]},
+            {"choices": [{"message": {"content": "Compare the installer with the test interpreter.",
+                                      "reasoning_content": None}}],
+             "usage": {"prompt_tokens": 18, "completion_tokens": 9, "total_tokens": 27}},
         ]
         result = diagnose("hi-IN")
         self.assertEqual(result["routing"]["choice"], "dependencies")
         self.assertEqual(result["mode"], "live")
         self.assertEqual(result["briefing"], "httpx नहीं मिला।")
-        prompt = json.loads(request.call_args.args[1])["messages"][0]["content"]
+        prompt = json.loads(request.call_args_list[1].args[1])["messages"][0]["content"]
         self.assertIn("Hindi", prompt)
+        factory = json.loads(request.call_args_list[2].args[1])
+        self.assertEqual(factory["model"], "gemma4")
 
     @patch("server.request_json")
     def test_unsupported_locales_do_not_call_models(self, request):
