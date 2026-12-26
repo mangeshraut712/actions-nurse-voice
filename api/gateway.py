@@ -83,11 +83,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send_data(self, value, status=200, mime="application/json"):
+    def send_data(self, value, status=200, mime="application/json", receipt=None):
         body = value if isinstance(value, bytes) else json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
+        if receipt is not None:
+            self.send_header("X-Readback-Calls", receipt)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -125,7 +127,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return self.send_data({"error": "request body exceeds the allowed size"}, 400)
             if self.headers.get_content_type() != "application/json":
                 return self.send_data({"error": "Content-Type must be application/json"}, 400)
-            result = server.dispatch(path, json.loads(self.rfile.read(size)))
+            result, receipt = server.dispatch_with_receipt(path, json.loads(self.rfile.read(size)))
         except json.JSONDecodeError:
             return self.send_data({"error": "request body must be valid JSON"}, 400)
         except (ValueError, TypeError, RecursionError) as exc:
@@ -135,4 +137,4 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self.send_data({"error": str(exc)}, code)
         except Exception:
             return self.send_data({"error": "service"}, 503)
-        self.send_data(result, mime="audio/wav" if isinstance(result, bytes) else "application/json")
+        self.send_data(result, receipt=receipt, mime="audio/wav" if isinstance(result, bytes) else "application/json")

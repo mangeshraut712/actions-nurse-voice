@@ -27,16 +27,20 @@ async function check(browser, width) {
   const scripts = (await (await page.request.get(base+'/copybook.json')).json()).scripts.python;
   let translation = 'पहले httpx जाँचें।';
   let speech;
-  await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true}}));
+  let speechId = 'bulbul:v4-flash';
+  const headers = calls => ({'X-Readback-Calls': JSON.stringify(calls)});
+  await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true, speech_model:'bulbul:v4-flash'}}));
   await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
-  await page.route('**/api/prism/diagnose', r => r.fulfill({json:{
+  await page.route('**/api/prism/diagnose', r => r.fulfill({
+    headers:headers({'v2/systemone':{'sarvam-prism':{count:1,ms:15}}}),json:{
     mode:'local', root_cause_category:'missing-python-module', confidence:1,
     routing:{mode:'live', choice:'dependencies', confidence:0.9, latency_ms:15}
   }}));
   await page.route('**/api/ask', r => r.fulfill({status:503, json:{error:'unavailable'}}));
   await page.route('**/api/speak', r => {
     speech = r.request().postDataJSON();
-    return r.fulfill({contentType:'audio/wav', body:silence});
+    const calls = speech.lang === 'en' ? {} : {'text-to-speech':{[speechId]:{count:1,ms:120}}};
+    return r.fulfill({headers:headers(calls),contentType:'audio/wav', body:silence});
   });
   await page.goto(base);
   await page.waitForFunction(() => document.querySelector('#modeBadge').innerText.includes('configured'));
@@ -47,7 +51,23 @@ async function check(browser, width) {
     await page.click('#runPagerDemo');
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
     await page.waitForFunction(() => document.querySelector('#demoAudio').currentTime > 0);
-    assert.match(await page.innerText('#readbackSource'), /Bulbul/);
+    assert.match(await page.innerText('#readbackSource'), speechId === 'custom-tts' ? /Custom TTS · live/ : /Bulbul/);
+    await page.click('#receiptDetails summary');
+    const receipt = await page.innerText('#receiptRows');
+    assert.match(receipt, /sarvam-prism · POST \/v2\/systemone/);
+    assert.match(receipt, /15 ms/);
+    assert.match(receipt, /Failed/);
+    assert.doesNotMatch(receipt, /httpx|ModuleNotFoundError|unavailable/);
+    assert.match(await page.innerText('#receiptPrivacy'), /redaction check/);
+    assert.equal(await page.innerText('#receiptCount'), lang === 'en' ?
+      '1 confirmed live response' : '2 confirmed live responses');
+    if (lang === 'en') {
+      assert.match(receipt, /Cached/);
+      assert.doesNotMatch(receipt, /bulbul:v4-flash|api\/translate/);
+    } else {
+      assert(receipt.includes(speechId));
+      assert.match(receipt, /Unverified/);
+    }
     assert.deepEqual(speech, {kind:'python', lang});
     assert.equal(await page.innerText('#pagerReadback'), scripts[lang]);
     assert.equal(await pill('saaras'), 'skipped');
@@ -69,6 +89,7 @@ async function check(browser, width) {
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
+  speechId = 'custom-tts';
   translation = null;
   await run('hi');
   assert.match(await pill('mayura'), /^fallback/);

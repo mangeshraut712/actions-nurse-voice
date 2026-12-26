@@ -25,7 +25,13 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
 4. Open **Cowork**, keep the Python sample, switch to Hindi, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path, `httpx` stays Latin, and Python failures recommend `pip` / `pytest` commands rather than `package.json`.
 5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v3`, `saaras:v4` and `sarvam-m`.
-6. Press **Copy Handoff Markdown** or **Download .md** to export the redacted incident brief. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and `GET /api/status` (`product_count: 11`).
+6. Press **Copy Handoff Markdown** or **Download .md** to export the redacted incident brief. Call `POST /api/stress-test` with `{"lang":"hi-IN"}` and check the 11 UI labels in `GET /api/status` (`capability_label_count`).
+
+### What ran live
+
+Expand **What ran live** under the pager incident. Each run starts at zero. For a typed Hindi sample, look for Prism routing, 105B, Mayura and Bulbul. The receipt shows model IDs, provider endpoints, app routes and timings. One workflow can call several models. Each translated segment can add a response. Repeat the run to see whether the speech server reused cached audio.
+
+The server adds an `X-Readback-Calls` header to successful demo POST responses. It counts decoded provider responses and validated speech clips, including responses the app later rejects in favor of a fallback. Live milliseconds sum the provider time for each model within a step. Other rows show request time. Missing evidence is marked unverified. Custom speech models appear as `custom-tts` to keep local settings private. The receipt omits log text, prompts and answers. The redaction check applies only to the synthetic sample.
 
 ## 3-command quickstart
 
@@ -138,7 +144,7 @@ Dictate, Voice Agents, Content Studio and Cowork name workflows built here. Thei
 
 Supporting routes used by the same pipeline: `POST /api/diagnose`, `POST /api/transliterate` (`indic.py` segment conversion around identifiers), `POST /api/translate-document`, `POST /api/detect-language`, `GET /api/status`, `GET /api/copybook`.
 
-`GET /api/status` lists all 11 products in `products` and reports `product_count: 11`.
+`GET /api/status` reports `capability_label_count: 11`. The legacy fields `products` and `product_count` describe the same UI labels, including local workflows.
 
 This inventory is a list of UI labels. It does not measure API calls or leaderboard credit. Check each response and the Field Report for evidence. Use the replay link above without a key. For an independent check, run `python3 -m unittest discover -s tests` followed by `python3 evals/run_eval.py --offline`.
 
@@ -187,7 +193,7 @@ Verified with `python evals/run_eval.py --offline`:
 5. Pick a demo language pill, then press **Run 2:07 AM Live Demo**. The pipeline lights up, the failing log and unified diff appear, and Bulbul plays the readback when audio is available.
 6. Click a one-click sample such as **Python**. Line 7 stays highlighted and `httpx` remains Latin in every language.
 7. Switch among all 10 language buttons.
-8. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `product_count` is 11.
+8. Call `GET /api/status` and confirm `products` lists all 11 names, including `Cowork`, and that `capability_label_count` matches the list length. For live evidence, use **What ran live** in the pager demo.
 9. Call `GET /api/eval-summary`, `POST /api/diagnose` with `{"log":"...","lang":"hi-IN"}`, and `POST /api/transliterate` with `pytest` and `tests/test_app.py`.
 10. Open the **Cowork** panel, keep the Python sample selected, set owner `on-call`, severity `high` and collaborators `Asha, Ravi`, then press **Open Cowork workspace**. Confirm the checklist, localized handoff, Markdown brief and JSON brief. The same payload can be posted to `POST /api/cowork`.
 11. Drop a `.log` file on the build-log pane and confirm diagnosis telemetry. Press **Run 3-Probe Stress Test** and confirm three pass pills plus Latin `httpx` in the Hindi snippet. The same harness is `POST /api/stress-test`. Confirm the Beta-Tester Field Report matrix and export the redacted handoff with **Copy Handoff Markdown** or **Download .md**.

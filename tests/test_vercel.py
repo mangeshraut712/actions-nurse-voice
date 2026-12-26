@@ -69,9 +69,26 @@ class VercelHandlerTests(unittest.TestCase):
             hdrs.update(headers)
         conn.request(method, path, body=payload, headers=hdrs)
         response = conn.getresponse()
+        self.receipt = response.getheader("X-Readback-Calls")
         raw = response.read()
         conn.close()
         return response.status, raw
+
+    def test_pager_receipt_is_request_scoped_and_omits_content(self):
+        def simulate(route, data):
+            server.record_response("v2/systemone", "sarvam-prism", 0)
+            return {"briefing": "private response"}
+
+        with patch("server.dispatch", side_effect=simulate):
+            status, _ = self.request("POST", "/api/prism/diagnose", {"log": "private log"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("private", self.receipt)
+        self.assertEqual(json.loads(self.receipt)["v2/systemone"]["sarvam-prism"]["count"], 1)
+        status, _ = self.request("POST", "/api/diagnose", {"log": "private log"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.receipt, "{}")
+        self.request("GET", "/api/status")
+        self.assertIsNone(self.receipt)
 
     def test_status_and_eval_summary(self):
         status, raw = self.request("GET", "/api/status")
