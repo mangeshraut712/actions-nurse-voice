@@ -76,3 +76,9 @@ class ModuleEvidence(TestCase):
         for text in ('Install httpx.', 'Check `httpx`', 'pip show HTTPX', 'Missing httpx!'):
             with self.assertRaises(server.VoiceError):
                 server.reject_sample_leak('python-module', {'answer': text})
+
+    def test_native_script_and_whitespace_do_not_hide_sample(self):
+        for text in ('Check\nhttpx', 'Try\thttpx', 'httpxको', 'httpx-ला', 'मेंhttpx', 'httpxలో'):
+            with self.subTest(text=text), self.assertRaises(server.VoiceError):
+                server.reject_sample_leak('python-module', {'checks': [None, {'action': text}]})
+            server.reject_sample_leak('python', {'answer': text})

@@ -1032,10 +1032,17 @@ def speak_if_ready(text, lang):
 
 def reject_sample_leak(speech, generated):
     """Keep the stock demo package out of unrelated missing-module advice."""
-    if speech == "python-module" and re.search(
-        r"(?<![\w.-])httpx(?![\w-]|\.\w)", json.dumps(generated, ensure_ascii=False), re.I
-    ):
-        raise VoiceError("answer")
+    if speech != "python-module":
+        return
+    # Scan actual text, so JSON escapes never become part of a package name.
+    # An Indic suffix is separate, but pytest-httpx and httpx.api are names.
+    if isinstance(generated, str):
+        names = re.findall(r"[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*", generated.lower())
+        if "httpx" in names:
+            raise VoiceError("answer")
+    elif isinstance(generated, (dict, list)):
+        for item in generated.values() if isinstance(generated, dict) else generated:
+            reject_sample_leak(speech, item)
 
 
 def voice_agent_turn(lang, kind, question, audio, session, cancel):
