@@ -1037,7 +1037,7 @@ def reject_sample_leak(speech, generated):
     # Scan actual text, so JSON escapes never become part of a package name.
     # An Indic suffix is separate, but pytest-httpx and httpx.api are names.
     if isinstance(generated, str):
-        names = re.findall(r"[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*", generated.lower())
+        names = re.findall(r"[a-z0-9_]+(?:[.-][a-z0-9_]+)*", generated.lower())
         if "httpx" in names:
             raise VoiceError("answer")
     elif isinstance(generated, (dict, list)):
