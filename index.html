@@ -7,7 +7,7 @@
 </head><body>
 <header><b><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#143e36"/><path d="M5 19h6l4-11 5 20 4-13 2 4h5" fill="none" stroke="#caff90" stroke-linejoin="round" stroke-width="2.5"/></svg>Actions Nurse <em>Voice</em></b><span class="status-cluster"><small id="modeBadge" class="badge">Checking mode…</small><small id="status">Checking setup…</small></span></header>
 <main>
-<p id="trustBar" class="trust-bar">11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing</p>
+<p id="trustBar" class="trust-bar">10 languages · 251/251 offline checks · Live calls labeled per step</p>
 <section id="hero" class="hero" aria-labelledby="heroTitle">
 <p class="eyebrow">2:07 AM pager incident</p>
 <h1 id="heroTitle">Hear why your build failed<span>.</span></h1>
@@ -30,8 +30,8 @@
 <p id="demoStatus" class="hint" role="status">One click runs diagnose, translation, Bulbul readback and a Cowork incident brief.</p>
 </section>
 <section id="pipeline" class="pipeline" aria-labelledby="pipelineTitle">
-<div class="row"><h2 id="pipelineTitle">Sarvam AI pipeline</h2><small id="pipelineMode">11 products</small></div>
-<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Click a product to see its role, model and CI Readback endpoint.</p>
+<div class="row"><h2 id="pipelineTitle">Sarvam AI pipeline</h2><small id="pipelineMode">11 steps</small></div>
+<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Voice Agents, Dictate, Content Studio and Cowork are CI Readback workflows built with the APIs shown.</p>
 <div class="pipeline-board">
 <svg id="pipelineEdges" class="pipeline-edges" viewBox="0 0 1000 280" preserveAspectRatio="none" aria-hidden="true">
 <path class="edge" d="M120 70 C 220 70, 220 70, 310 70"/>
@@ -230,7 +230,7 @@
 </section>
 <section id="cowork" aria-labelledby="coworkTitle">
 <div class="row"><h2 id="coworkTitle">Cowork</h2><button id="runCowork" type="button">Open Cowork workspace</button></div>
-<p class="hint">Sarvam Cowork turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B and Mayura Translate. Offline mode uses the reviewed copybook.</p>
+<p class="hint">The CI Readback Cowork workflow turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B and Mayura Translate. Offline mode uses the reviewed copybook.</p>
 <label for="coworkOwner">Incident owner</label>
 <input id="coworkOwner" type="text" maxlength="40" value="on-call" autocomplete="off">
 <label for="coworkSeverity">Severity</label>
@@ -263,12 +263,14 @@
 <div id="stressNotice" role="status"></div>
 <section id="fieldReport" class="field-report" aria-labelledby="fieldReportTitle">
 <h3 id="fieldReportTitle">Beta-Tester Field Report</h3>
-<p class="hint">Live session telemetry updates from real API calls. Latency is shown in milliseconds with LIVE or OFFLINE status.</p>
+<p class="hint">LIVE means a successful service response. Times include app processing and may include cached speech. Idle and listed models have no confirmed response.</p>
 <table id="telemetryMatrix" class="telemetry-matrix">
 <thead><tr><th>Model</th><th>Latency</th><th>Status</th></tr></thead>
 <tbody>
 <tr data-model="sarvam-105b-conversations"><td>sarvam-105b-conversations</td><td data-latency>—</td><td data-status>idle</td></tr>
 <tr data-model="mayura:v1"><td>mayura:v1</td><td data-latency>—</td><td data-status>idle</td></tr>
+<tr data-model="sarvam-prism"><td>sarvam-prism</td><td data-latency>—</td><td data-status>idle</td></tr>
+<tr data-model="bulbul:v4-flash"><td>bulbul:v4-flash</td><td data-latency>—</td><td data-status>idle</td></tr>
 <tr data-model="bulbul:v3"><td>bulbul:v3</td><td data-latency>—</td><td data-status>idle</td></tr>
 <tr data-model="saaras:v4"><td>saaras:v4</td><td data-latency>—</td><td data-status>idle</td></tr>
 <tr data-model="sarvam-m"><td>sarvam-m</td><td data-latency>—</td><td data-status>idle</td></tr>

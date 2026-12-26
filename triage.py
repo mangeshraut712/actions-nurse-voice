@@ -366,7 +366,7 @@ def cowork_workspace(log, lang, owner=None, severity="medium", collaborators=Non
     markdown = "\n".join([
         f"# Cowork incident workspace: {heading}",
         "",
-        f"- Product: Sarvam Cowork",
+        f"- Workflow: CI Readback Cowork",
         f"- Language: {LANGUAGES[lang]}",
         f"- Owner: {owner}",
         f"- Severity: {severity}",

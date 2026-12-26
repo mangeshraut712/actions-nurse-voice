@@ -24,7 +24,7 @@ class Wave5UiTests(unittest.TestCase):
         app = (ROOT / "public" / "app.js").read_text()
         readme = (ROOT / "README.md").read_text()
         for source in (html, root):
-            self.assertIn("11 Sarvam Products Live · 10 Indian Languages · 251/251 Evals Passing", source)
+            self.assertIn("10 languages · 251/251 offline checks · Live calls labeled per step", source)
             self.assertIn("Run 2:07 AM Live Demo", source)
             self.assertIn('id="runPagerDemo"', source)
             self.assertIn('id="pipeline"', source)
@@ -60,7 +60,7 @@ class Wave5UiTests(unittest.TestCase):
         self.assertIn(".trust-bar", css)
         self.assertNotIn("button,select,textarea,input{", css)
         self.assertIn("Run 2:07 AM Live Demo", readme)
-        self.assertIn("251/251 Evals Passing", readme)
+        self.assertIn("251/251 offline checks", readme)
 
     def test_frontend_syntax_and_wave5_script(self):
         checked = subprocess.run(

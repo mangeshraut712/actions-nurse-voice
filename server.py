@@ -21,7 +21,7 @@ from evals.run_eval import build_report
 from indic import (local_transliterate, placeholder_leaked, protect_tokens as indic_protect,
                    restore_tokens as indic_restore, split_identifiers, split_translate_tokens)
 from rules import clean_log_line, diagnose
-from triage import (CHECKS, COMMANDS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
+from triage import (CATEGORIES, CHECKS, COMMANDS, HEADINGS, PERSONAS, content_brief, cowork_workspace,
                     local_document_translation, prism_plan, voice_agent_reply)
 
 ROOT = Path(__file__).parent
@@ -1234,7 +1234,7 @@ def refresh_cowork_markdown(workspace):
     workspace["markdown"] = "\n".join([
         f"# Cowork incident workspace: {heading}",
         "",
-        "- Product: Sarvam Cowork",
+        "- Workflow: CI Readback Cowork",
         f"- Language: {workspace['language']}",
         f"- Owner: {workspace['owner']}",
         f"- Severity: {workspace['severity']}",
@@ -1300,7 +1300,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
     try:
         allowed_commands = "; ".join(COMMANDS.get(workspace["kind"], COMMANDS["unknown"]))
         prompt = (
-            "You are a Sarvam Cowork teammate coordinating a CI incident. "
+            "You are a CI Readback teammate coordinating a CI incident. "
             "Return JSON only with keys handoff_summary, escalation_notes and checklist. "
             "Write every JSON string in English. Do not emit Hindi, Tamil, Marathi or any other Indic script. "
             "handoff_summary is two short English sentences. "
@@ -1402,7 +1402,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["privacy"] = "local"
         workspace["model"] = "offline-copybook"
         workspace["notice"] = (
-            "Sarvam Cowork was unavailable, so the reviewed offline handoff was used."
+            "Live handoff generation was unavailable, so the reviewed offline handoff was used."
         )
         latency = elapsed_ms(started)
         workspace["latency_ms"] = latency
@@ -1410,8 +1410,47 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         return workspace
 
 
+ROUTING_OPTIONS = {
+    "dependencies": "Package installation, missing modules or inconsistent dependency locks.",
+    "application": "Application source, type errors or missing exports.",
+    "infrastructure": "Runner capacity, storage or build infrastructure.",
+    "human_review": "Evidence is conflicting or cannot identify a single responsible team.",
+}
+
+
+def prism_routing(plan):
+    """Advisory only. No log, source lines, names or model-generated text cross this boundary."""
+    fallback = {"mode": "local", "choice": "human_review", "confidence": None}
+    if plan["kind"] == "unknown" or not keyed():
+        return fallback
+    body = json.dumps({
+        "model": "sarvam-prism",
+        "state": {"failure": plan["root_cause_category"],
+                  "report": CATEGORIES.get(plan["correlated_report"]["kind"])},
+        "questions": {"owner": {
+            "type": "choice",
+            "instructions": "Which team should review this CI failure first? Choose human_review if categories disagree.",
+            "criteria": ROUTING_OPTIONS,
+        }},
+    }).encode()
+    started = time.monotonic()
+    try:
+        response = request_json("v2/systemone", body, "application/json", timeout=8)
+        answer = response["answers"]["owner"]
+        choice, confidence = answer["choice"], answer["confidence"]
+        if (response["model"] == "sarvam-prism" and answer["type"] == "choice"
+                and choice in ROUTING_OPTIONS and type(confidence) in (int, float)
+                and 0 <= confidence <= 1):
+            return {"mode": "live", "model": "sarvam-prism", "choice": choice,
+                    "confidence": confidence, "latency_ms": elapsed_ms(started)}
+    except (VoiceError, KeyError, TypeError):
+        pass
+    return {**fallback, "mode": "fallback", "latency_ms": elapsed_ms(started)}
+
+
 def prism_diagnose(log, report, lang):
     plan = prism_plan(log, report, lang)
+    plan["routing"] = prism_routing(plan)
     plan["mode"] = "local"
     if keyed() and plan["kind"] != "unknown":
         prompt = (
@@ -1456,13 +1495,15 @@ def canonical_route(route):
 
 
 def status_payload():
+    speech_model = None
     try:
-        settings()
+        _, config = settings()
+        speech_model = config["model"] if config["model"] in DEFAULT_SPEAKERS else None
         ready = True
     except VoiceError:
         ready = False
     live_key = keyed()
-    return {"configured": ready, "live": True, "keyed": live_key,
+    return {"configured": ready, "speech_model": speech_model, "live": True, "keyed": live_key,
             "languages": list(LANG_KEYS), "mode": "live" if live_key else "offline",
             "vercel": bool(os.getenv("VERCEL")),
             "products": list(PRODUCTS), "product_count": len(PRODUCTS)}
