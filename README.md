@@ -12,12 +12,16 @@ A developer sees an English traceback and wants an explanation in Tamil or Marat
 
 This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers track.
 
+## Verify without a key
+
+From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, blocks outbound socket connections and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
+
 ## 90-Second Judge Walkthrough
 
 Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/).
 
 1. Confirm the header badge reads **Sarvam configured**, **Local server** or **Offline replay**, and the trust bar reads **10 languages · 251/251 offline checks · Live calls labeled per step**.
-2. Press **Run 2:07 AM Live Demo**. Inspect the per-step results, keep `httpx` in Latin script, and hear Bulbul when audio is available.
+2. Press **Run 2:07 AM Live Demo**. Inspect the per-step results, keep `httpx` in Latin script, and hear Bulbul when audio is available. In Hindi, compare the readback script with the separate Mayura translation when it succeeds.
 3. Drop a `.log` or `.txt` file on the build-log pane, or a `.pdf` to exercise Document AI. The diagnosis telemetry pill shows model ID, latency in ms, and `LIVE` or `OFFLINE`.
 4. Open **Cowork**, keep the Python sample, switch to Hindi, and press **Open Cowork workspace**. The telemetry pill reports `sarvam-105b-conversations` on the live path, `httpx` stays Latin, and Python failures recommend `pip` / `pytest` commands rather than `package.json`.
 5. Open **Beta-Tester Stress Harness** and press **Run 3-Probe Stress Test**. Confirm three pass pills, Hindi output with Latin `httpx`, and `251/251`. Read the **Beta-Tester Field Report** matrix for `sarvam-105b-conversations`, `mayura:v1`, `bulbul:v3`, `saaras:v4` and `sarvam-m`.
@@ -109,6 +113,8 @@ These are the edge cases this harness actually hit, and the fixes that stayed in
 `api/index.py` defines `class handler(GatewayHandler, BaseHTTPRequestHandler)` so a git-connected Vercel deploy detects the Python function without extra patching. `/api` and `/api/(.*)` rewrite to that entrypoint. Live Sarvam calls run only on the server. The browser never receives `SARVAM_API_KEY`. When the key is absent, the same routes replay deterministic local implementations.
 
 ## Eleven Sarvam capabilities and workflow labels
+
+Prism accepts short and regional codes such as `hi` and `hi-IN` through `POST /api/prism/diagnose`. Both identify the same language.
 
 **What actually runs?** The typed pager demo skips the microphone. Text reports use local parsing. Only PDF uploads use Document AI. English skips translation. The evaluation matrix runs offline. A configured key alone never proves an inference ran.
 
@@ -297,6 +303,8 @@ node --check public/app.js
 node tests/wave5_frontend.mjs
 node tests/wave6_frontend.mjs
 ```
+
+For optional browser coverage, run a keyless local server on port 8787. With Playwright and Chrome installed, run `node checks/pager.cjs`. The test uses simulated model responses and silent audio to check script selection, translation resets and fallback labels at phone and desktop widths.
 
 The unit tests make no live speech requests. They cover all 10 languages, Mayura translation, text-lid, dictate, document analysis, Document Translation jobs, transliteration identifier restoration, voice-agent sessions, Content Studio, Prism, Cowork workspaces, the offline eval harness, Vercel handler dispatch for every `/api/*` route, per-IP rate limits, backward-compatible `settings.json`, Latin-script identifier preservation and static-mode fallback.
 
