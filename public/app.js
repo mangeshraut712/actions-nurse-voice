@@ -1143,6 +1143,21 @@ $('runStudio').onclick = async () => {
   }
 };
 $('downloadStudio').onclick = () => downloadText(studioFile, $('studioMarkdown').value, 'text/markdown');
+function studioVoicesStatusText(data, httpStatus) {
+  const payload = data && typeof data === 'object' ? data : {};
+  const names = (payload.voices || []).map(item => item.name || item.id).filter(Boolean);
+  const total = payload.total ?? names.length;
+  const liveSuccess = httpStatus === 200 && (payload.status === 'success' || payload.mode === 'live');
+  if (liveSuccess && total === 0) {
+    const latency = payload.latency_ms;
+    const timing = typeof latency === 'number' && Number.isFinite(latency) ? (' in ' + latency + ' ms') : '';
+    return 'Live Content Studio GET /voices succeeded' + timing + ' · 0 saved voices on this account';
+  }
+  if (payload.mode === 'live') {
+    return 'Saved Content Studio voices: ' + total + (names.length ? ' · ' + names.join(', ') : '');
+  }
+  return payload.notice || 'Content Studio voices stayed offline.';
+}
 async function listStudioVoices() {
   if (!$('studioVoices')) return;
   $('studioVoices').hidden = false;
@@ -1152,10 +1167,7 @@ async function listStudioVoices() {
   }
   const res = await fetch('/api/voices');
   const data = await res.json();
-  const names = (data.voices || []).map(item => item.name || item.id).filter(Boolean);
-  $('studioVoices').textContent = data.mode === 'live'
-    ? ('Saved Content Studio voices: '+(data.total ?? names.length)+(names.length ? ' · '+names.join(', ') : ''))
-    : (data.notice || 'Content Studio voices stayed offline.');
+  $('studioVoices').textContent = studioVoicesStatusText(data, res.status);
   pulseProduct('content-studio', data.latency_ms, data.mode === 'live' ? 'live' : 'offline');
   return data;
 }
