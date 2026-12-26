@@ -292,6 +292,17 @@ class ContentStudioLiveTests(unittest.TestCase):
             server.decode_clone_audio(base64.b64encode(make_float_wav(16)).decode())
         with self.assertRaises(ValueError):
             server.decode_clone_audio(base64.b64encode(make_mp3(700)).decode())
+        short = bytearray(make_wav(1))
+        long = bytearray(make_wav(16))
+        for clip, marker in ((short, 0), (short, 0xFFFFFFFF), (long, 0), (long, 0xFFFFFFFF)):
+            data_at = clip.find(b"data")
+            clip[data_at + 4:data_at + 8] = marker.to_bytes(4, "little")
+            encoded = base64.b64encode(bytes(clip)).decode()
+            if clip is short or len(clip) == len(short):
+                server.decode_clone_audio(encoded)
+            else:
+                with self.assertRaises(ValueError):
+                    server.decode_clone_audio(encoded)
 
     def test_clone_requires_exactly_one_voice_source(self):
         with self.assertRaises(ValueError):

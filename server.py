@@ -451,6 +451,10 @@ def wav_duration_seconds(audio):
         chunk_id = audio[offset:offset + 4]
         chunk_size = int.from_bytes(audio[offset + 4:offset + 8], "little")
         start = offset + 8
+        unknown_length = chunk_size in (0, 0xFFFFFFFF) or start + chunk_size > len(audio)
+        if chunk_id == b"data" and unknown_length:
+            data_size = len(audio) - start
+            break
         end = start + chunk_size
         if end > len(audio):
             break
