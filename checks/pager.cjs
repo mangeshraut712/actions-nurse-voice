@@ -1,0 +1,86 @@
+// Run against a local keyless server. Provider responses below are fixtures.
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+// A short silent PCM fixture exercises audio decoding without provider access.
+const silence = Buffer.alloc(44 + 8000);
+silence.write('RIFF');
+silence.writeUInt32LE(silence.length - 8, 4);
+silence.write('WAVEfmt ', 8);
+silence.writeUInt32LE(16, 16);
+silence.writeUInt16LE(1, 20);
+silence.writeUInt16LE(1, 22);
+silence.writeUInt32LE(8000, 24);
+silence.writeUInt32LE(16000, 28);
+silence.writeUInt16LE(2, 32);
+silence.writeUInt16LE(16, 34);
+silence.write('data', 36);
+silence.writeUInt32LE(silence.length - 44, 40);
+
+const base = 'http://127.0.0.1:' + (process.env.PORT || '8787');
+
+async function check(browser, width) {
+  const page = await browser.newPage({viewport:{width, height:850}});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const status = await (await page.request.get(base+'/api/status')).json();
+  assert.equal(status.keyed, false, 'Use a keyless server');
+  const scripts = (await (await page.request.get(base+'/copybook.json')).json()).scripts.python;
+  let translation = 'पहले httpx जाँचें।';
+  let speech;
+  await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true}}));
+  await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
+  await page.route('**/api/prism/diagnose', r => r.fulfill({json:{
+    mode:'local', root_cause_category:'missing-python-module', confidence:1,
+    routing:{mode:'live', choice:'dependencies', confidence:0.9, latency_ms:15}
+  }}));
+  await page.route('**/api/ask', r => r.fulfill({status:503, json:{error:'unavailable'}}));
+  await page.route('**/api/speak', r => {
+    speech = r.request().postDataJSON();
+    return r.fulfill({contentType:'audio/wav', body:silence});
+  });
+  await page.goto(base);
+  await page.waitForFunction(() => document.querySelector('#modeBadge').innerText.includes('configured'));
+  assert.match(await page.innerText('#trustBar'), /Live calls labeled per step/);
+  const pill = id => page.innerText('[data-product="'+id+'"] [data-pill]');
+  const run = async lang => {
+    await page.click('[data-demo-lang="'+lang+'"]');
+    await page.click('#runPagerDemo');
+    await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+    await page.waitForFunction(() => document.querySelector('#demoAudio').currentTime > 0);
+    assert.match(await page.innerText('#readbackSource'), /Bulbul/);
+    assert.deepEqual(speech, {kind:'python', lang});
+    assert.equal(await page.innerText('#pagerReadback'), scripts[lang]);
+    assert.equal(await pill('saaras'), 'skipped');
+    assert.equal(await pill('dictate'), 'skipped');
+    assert.match(await pill('prism'), /^live/);
+    assert.match(await pill('sarvam-105b'), /^fallback/);
+    assert.match(await pill('token-factory'), /^live/);
+    assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await run('hi');
+  await page.click('#translationComparison summary');
+  assert.equal(await page.innerText('#pagerTranslation'), translation);
+  await run('en');
+  assert.equal(await pill('mayura'), 'skipped');
+  assert(await page.isHidden('#translationComparison'));
+  assert.equal(await page.textContent('#pagerTranslation'), '');
+  translation = 'नाम नहीं मिला।';
+  await run('hi');
+  assert.match(await pill('mayura'), /^fallback/);
+  assert(await page.isHidden('#translationComparison'));
+  translation = null;
+  await run('hi');
+  assert.match(await pill('mayura'), /^fallback/);
+  assert(await page.isHidden('#translationComparison'));
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log(width, 'pager script, translation, reset and partial fallback passed');
+}
+
+(async () => {
+  const browser = await chromium.launch({channel:'chrome'});
+  try {
+    for (const width of [375,1366]) await check(browser, width);
+  } finally { await browser.close(); }
+})().catch(error => {console.error(error); process.exitCode = 1;});

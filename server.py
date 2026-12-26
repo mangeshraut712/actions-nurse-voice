@@ -1449,6 +1449,9 @@ def prism_routing(plan):
 
 
 def prism_diagnose(log, report, lang):
+    if not isinstance(lang, str):
+        raise ValueError("lang must be a language code")
+    lang = short_lang(lang)
     plan = prism_plan(log, report, lang)
     plan["routing"] = prism_routing(plan)
     plan["mode"] = "local"

@@ -242,6 +242,7 @@ $('run').onclick = ()=>{
 };
 function setLang(next) {
   if (!LANGS.includes(next) || next===lang) return;
+  if ($('runPagerDemo')?.disabled) return;
   lang = next;
   demoLang = next;
   for (const item of $('languages').children) item.setAttribute('aria-pressed', item.lang===lang);
@@ -1519,10 +1520,13 @@ async function runPagerDemo() {
   const signal = demoAbort.signal;
   const button = $('runPagerDemo');
   button.disabled = true;
+  const selectors = document.querySelectorAll('#demoLangs button, #languages button');
+  for (const selector of selectors) selector.disabled = true;
   try { await ensureDemoAudio(); } catch {}
   pauseAll();
   if ($('demoAudio')) {
     $('demoAudio').pause();
+    if ($('demoAudio').src.startsWith('blob:')) URL.revokeObjectURL($('demoAudio').src);
     $('demoAudio').removeAttribute('src');
     $('demoAudio').load();
   }
@@ -1530,6 +1534,10 @@ async function runPagerDemo() {
   $('pagerDemo').hidden = false;
   $('pagerLog').innerHTML = highlightLog(PAGER_LOG);
   $('pagerDiff').innerHTML = highlightDiff(PAGER_DIFF);
+  $('readbackSource').textContent = '';
+  $('translationComparison').hidden = true;
+  $('translationComparison').open = false;
+  $('pagerTranslation').textContent = '';
   $('pagerReadback').textContent = '';
   $('pagerReadback').lang = demoLang;
   $('demoPlay').disabled = true;
@@ -1622,12 +1630,16 @@ async function runPagerDemo() {
         pulseProduct('sarvam-105b', null, 'fallback');
       }
     } else pulseProduct('sarvam-105b', null, 'skipped');
-    let spoken = diagnosis?.scripts?.[demoLang] || copy.scripts[diagnosis?.kind || 'python'][demoLang];
+    const spoken = diagnosis?.scripts?.[demoLang] || copy.scripts[diagnosis?.kind || 'python'][demoLang];
     if (demoLang !== 'en') {
       if (live) {
         try {
           const translated = await timed('translate', () => demoFetch('/api/translate', {text: copy.scripts[diagnosis?.kind || 'python'].en, source:'en', target: demoLang, model:'mayura:v1'}, signal).then(r => r.json()));
-          spoken = translated.value.translated_text || spoken;
+          const translation = translated.value?.translated_text;
+          if (typeof translation !== 'string' || !/\bhttpx\b/.test(translation)) throw Error('Missing identifier');
+          $('pagerTranslation').textContent = translation;
+          $('pagerTranslation').lang = demoLang;
+          $('translationComparison').hidden = false;
           pulseProduct('mayura', translated.ms, 'live');
           recordModelCall('mayura:v1', translated.ms, 'LIVE');
         } catch {
@@ -1637,16 +1649,19 @@ async function runPagerDemo() {
         }
       } else pulseProduct('mayura', null, live ? 'local' : 'offline');
     } else pulseProduct('mayura', null, 'skipped');
+    $('readbackSource').textContent = 'Reviewed briefing';
     $('pagerReadback').textContent = spoken;
     $('script').textContent = spoken;
     let played = false;
     if (live) {
       try {
         const spokenRes = await timed('speak', () => demoFetch('/api/speak', {kind: diagnosis?.kind || 'python', lang: demoLang}, signal));
+        const blob = await spokenRes.value.blob();
+        if (!blob.size || !blob.type.startsWith('audio/')) throw Error('Invalid speech response');
         pulseProduct('bulbul', spokenRes.ms, 'live');
         recordModelCall(speechModel, spokenRes.ms, 'LIVE');
-        const blob = await spokenRes.value.blob();
         await playDemoAudio(URL.createObjectURL(blob));
+        $('readbackSource').textContent = 'Bulbul · live speech from this script';
         played = true;
       } catch {
         liveFallbacks += 1;
@@ -1660,6 +1675,7 @@ async function runPagerDemo() {
       pulseProduct('bulbul', null, clip ? 'replay' : (live ? 'local' : 'offline'));
       if (clip) {
         await playDemoAudio('data:audio/mpeg;base64,' + clip.answer);
+        $('readbackSource').textContent = 'Recorded answer · briefing below';
         played = true;
       }
     }
@@ -1669,9 +1685,11 @@ async function runPagerDemo() {
         const agentMode = agent.value.mode === 'live' ? 'live' : 'fallback';
         if (agentMode !== 'live') liveFallbacks += 1;
         pulseProduct('voice-agents', agent.ms, agentMode);
-        if (!played && agent.value.audio) {
+        if (!played && agent.value.audio && agent.value.answer) {
           const binary = Uint8Array.from(atob(agent.value.audio), c => c.charCodeAt(0));
           await playDemoAudio(URL.createObjectURL(new Blob([binary], {type:'audio/wav'})));
+          $('readbackSource').textContent = 'Voice assistant · spoken answer';
+          $('pagerReadback').textContent = agent.value.answer;
           played = true;
         }
       } catch {
@@ -1722,8 +1740,9 @@ async function runPagerDemo() {
       ? evaled.value.score+'/'+evaled.value.total : 'unavailable';
     const headline = !live ? 'Offline replay demo complete'
       : (keyedLive && liveFallbacks === 0 ? 'Live Sarvam demo complete'
-        : (keyedLive ? 'Live demo finished with replay fallback' : 'Local server demo complete'));
-    notice(headline+' · '+evalScore+' evals · httpx stays Latin.');
+        : (keyedLive ? 'Live demo finished with fallback steps' : 'Local server demo complete'));
+    const preserved = /\bhttpx\b/.test($('pagerReadback').textContent);
+    notice(headline+' · '+evalScore+' offline checks'+(preserved ? ' · httpx stays Latin.' : '.'));
     const badge = !live ? 'offline' : (keyedLive && liveFallbacks === 0 ? 'live' : (keyedLive ? 'fallback' : 'local'));
     $('pagerDemoBadge').textContent = badge;
     $('pagerDemoBadge').classList.toggle('live', badge === 'live');
@@ -1732,6 +1751,7 @@ async function runPagerDemo() {
   } catch (error) {
     if (error?.name !== 'AbortError') notice('Demo used the offline path after a live request failed. The log and patch are still available.');
   } finally {
+    for (const selector of selectors) selector.disabled = false;
     button.disabled = false;
   }
 }

@@ -19,5 +19,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Offline 10-language eval
         run: python evals/run_eval.py --offline
+      - name: Reproduce keyless judge walkthrough
+        run: python checks/verify_offline.py
       - name: Check frontend syntax
         run: node --check public/app.js
