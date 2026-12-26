@@ -159,8 +159,23 @@ function revealMatch() {
   $('log').scrollTop = Math.max(0,($('log').querySelector('.hit')?.offsetTop || 0) - 60);
 }
 window.addEventListener('resize',revealMatch);
+function briefingFor(kind, evidence) {
+  if (kind === 'python') {
+    const match = SIGNATURES.python.exec(cleanLogLine(evidence || ''));
+    if (!match || !/['"]httpx['"]$/.test(match[0])) {
+      return {speechKind:'python-module', scripts:copy.pythonModule,
+        commands:[COMMANDS.python[0], 'python -m pip list', COMMANDS.python[2]]};
+    }
+  }
+  return {speechKind:kind, scripts:copy.scripts[kind], commands:COMMANDS[kind]};
+}
 function renderLog(log, data) {
-  result = data;
+  agentAbort?.abort();
+  agentSession = null;
+  $('agentAudio').pause();
+  $('agentListen').disabled = true;
+  const briefing = briefingFor(data.kind, log.split(LINE_SPLIT)[data.line-1]);
+  result = {...data, speechKind:briefing.speechKind, scripts:briefing.scripts};
   currentLog = log;
   $('log').replaceChildren(...log.split(LINE_SPLIT).map((line,i)=>{
     const row = document.createElement('div');
@@ -267,7 +282,7 @@ function mountLanguages() {
   }));
 }
 function recordedClip() {
-  if (live || !replay || !result || result.kind !== 'python') return null;
+  if (live || !replay || !result || result.speechKind !== 'python') return null;
   return replay[lang] || null;
 }
 const errors = {setup:'Save your local key and settings, then retry.',auth:'Check your local key.',access:'Check voice access.',balance:'Check remaining credits.',limit:'Rate limited. Retry later.',request:'Check private voice settings.',document:'Document AI could not read this PDF.',translate:'Translation was incomplete. Retry with a shorter briefing.'};
@@ -288,7 +303,7 @@ play.onclick = async ()=>{
       } else {
         message('Generating speech…');
         const speakStarted = performance.now();
-        const blob = await (await post('/api/speak',{kind:result.kind,lang})).blob();
+        const blob = await (await post('/api/speak',{kind:result.speechKind,lang})).blob();
         if (version!==id) return;
         pulseProduct('bulbul', null, 'live');
         recordModelCall(speechModel, performance.now() - speakStarted, 'LIVE');
@@ -888,10 +903,11 @@ function localPrism(log, report) {
   }
   const lines = (kind === found.kind ? log : report).split(LINE_SPLIT);
   const evidence = line ? (lines[line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
+  const briefing = briefingFor(kind, evidence);
   return {
     product: 'Sarvam Prism', root_cause_category: CATEGORIES[kind], kind, confidence: kind==='unknown'?0.35:0.86,
-    evidence_line: evidence, line, language: lang, briefing: copy.scripts[kind][lang],
-    verification_commands: COMMANDS[kind], next_checks: CHECKS[kind],
+    evidence_line: evidence, line, language: lang, briefing: briefing.scripts[lang],
+    verification_commands: briefing.commands, next_checks: CHECKS[kind],
     rollback_safety_checks: ['Keep the original failing log until the next check is verified.'],
     mode: 'local'
   };
@@ -900,7 +916,7 @@ function localStudio() {
   const kind = result?.kind || 'unknown';
   const lines = currentLog.split(LINE_SPLIT);
   const evidence = result?.line ? (lines[result.line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
-  const spoken = copy.scripts[kind][lang];
+  const spoken = briefingFor(kind, evidence).scripts[lang];
   const markdown = ['# CI incident brief: '+kind,'','- Language: '+(copy.languages[lang]||lang),
     '- Voice persona: '+$('studioPersona').value,'- Matched evidence: '+(result?.line?('Line '+result.line+': '+evidence):'No recognized signature.'),
     '','## Spoken summary', spoken,'','## Next checks',...CHECKS[kind].map((item,i)=>(i+1)+'. '+item),
@@ -1044,7 +1060,7 @@ $('runDocTranslate').onclick = async () => {
     $('docNotice').textContent = data.notice || (data.mode+' document translation');
   } catch {
     $('docOutput').value = localDocumentConvert(text, $('docSource').value, $('docTarget').value);
-    $('docNotice').textContent = 'Live document translation failed, so a local conversion stayed on this device.';
+    $('docNotice').textContent = 'Live translation failed. The document may have been sent before the failure.';
   }
 };
 function renderAgent(data) {
@@ -1071,11 +1087,11 @@ $('agentTurn').onclick = async () => {
     let data;
     if (live) {
       const res = await fetch('/api/voice-agent/turn',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({lang, kind: result.kind==='unknown'?'unknown':result.kind, question, session: agentSession}), signal: agentAbort.signal});
+        body:JSON.stringify({lang, kind: result.speechKind, question, session: agentSession}), signal: agentAbort.signal});
       if (!res.ok) throw Error((await res.json()).error);
       data = await res.json();
     } else {
-      data = {session:'static', question, answer: copy.scripts[result.kind][lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
+      data = {session:'static', question, answer: result.scripts[lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
     }
     if (data.cancelled) return;
     agentSession = data.session;
@@ -1090,7 +1106,7 @@ $('agentTurn').onclick = async () => {
     $('agentNotice').textContent = data.mode==='live' ? 'Spoken readback ready. Cancel stops playback.' : 'Offline voice-agent simulation. Verify the next checks locally.';
   } catch (e) {
     if (e.name !== 'AbortError') {
-      const data = {session: agentSession || 'local', question, answer: copy.scripts[result.kind][lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
+      const data = {session: agentSession || 'local', question, answer: result.scripts[lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
       renderAgent(data);
       $('agentNotice').textContent = 'Live voice-agent turn failed, so the local briefing was used.';
     }
@@ -1173,7 +1189,8 @@ function localCowork() {
   const severity = $('coworkSeverity').value || 'medium';
   const collaborators = coworkNames($('coworkCollaborators').value);
   const assignees = [owner, ...collaborators];
-  const commands = COMMANDS[kind];
+  const briefing = briefingFor(kind, evidence);
+  const commands = briefing.commands;
   const checklist = CHECKS[kind].map((action, index) => ({
     id: 'c'+(index+1),
     owner: assignees[index % assignees.length],
@@ -1182,7 +1199,7 @@ function localCowork() {
     priority: index === 0 ? SEVERITY_PRIORITY[severity] : ((severity === 'critical' || severity === 'high') && index === 1 ? 'P1' : 'P2'),
     status: 'open'
   }));
-  const handoff = copy.scripts[kind][lang];
+  const handoff = briefing.scripts[lang];
   const roster = collaborators.join(', ') || 'none listed';
   const heading = HEADINGS[kind];
   const escalation = 'Escalate to '+owner+' if the next check does not explain '+heading+'. Severity is '+severity+'. Collaborators: '+roster+'. Keep package names, file paths and error codes in Latin script.';

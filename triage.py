@@ -2,9 +2,9 @@
 import json
 import re
 
-from copybook import LANGUAGES, SCRIPTS
+from copybook import LANGUAGES, SCRIPTS, SPEECH_SCRIPTS
 from indic import indic_to_latin, latin_to_indic, protect_tokens, restore_tokens
-from rules import clean_log_line, diagnose
+from rules import SIGNATURES, clean_log_line, diagnose
 
 CATEGORIES = {
     "python": "missing-python-module",
@@ -169,10 +169,28 @@ def correlate(log, report=None):
     }
 
 
-def localized_checks(kind, lang):
+def speech_kind(kind, evidence):
+    if kind == "python" and evidence is not None:
+        match = re.search(SIGNATURES["python"], evidence, re.I)
+        if not match or not match[0].endswith(("'httpx'", '"httpx"')):
+            return "python-module"
+    return kind
+
+
+def scripts_for(kind, evidence):
+    return SPEECH_SCRIPTS[speech_kind(kind, evidence)]
+
+
+def commands_for(kind, evidence):
+    if speech_kind(kind, evidence) == "python-module":
+        return [COMMANDS[kind][0], "python -m pip list", COMMANDS[kind][2]]
+    return COMMANDS[kind]
+
+
+def localized_checks(kind, lang, evidence=None):
     if kind not in CHECKS or lang not in LANGUAGES:
         raise ValueError
-    briefing = SCRIPTS[kind][lang]
+    briefing = scripts_for(kind, evidence)[lang]
     return [briefing, *CHECKS[kind]]
 
 
@@ -189,8 +207,8 @@ def prism_plan(log, report, lang):
         "evidence_line": found["evidence"],
         "line": found["line"],
         "language": lang,
-        "briefing": SCRIPTS[kind][lang],
-        "verification_commands": COMMANDS[kind],
+        "briefing": scripts_for(kind, found["evidence"])[lang],
+        "verification_commands": commands_for(kind, found["evidence"]),
         "next_checks": CHECKS[kind],
         "rollback_safety_checks": ROLLBACK[kind],
         "correlated_report": {
@@ -198,7 +216,7 @@ def prism_plan(log, report, lang):
             "line": found["report_line"],
             "evidence_line": found["report_evidence"],
         },
-        "localized_summary": localized_checks(kind, lang),
+        "localized_summary": localized_checks(kind, lang, found["evidence"]),
     }
     encoded = json.dumps(plan, ensure_ascii=False)
     plan["token_estimate"] = estimate_tokens(encoded)
@@ -222,7 +240,7 @@ def content_brief(kind, lang, evidence, line, persona="calm"):
         "unknown": "Unrecognized CI failure",
     }[kind]
     match = f"Line {line}: {evidence}" if line and evidence else "No recognized signature."
-    spoken = SCRIPTS[kind][lang]
+    spoken = scripts_for(kind, evidence)[lang]
     markdown = "\n".join([
         f"# CI incident brief: {heading}",
         "",
@@ -238,7 +256,7 @@ def content_brief(kind, lang, evidence, line, persona="calm"):
         *[f"{index}. {item}" for index, item in enumerate(CHECKS[kind], 1)],
         "",
         "## Verification commands",
-        *[f"- `{command}`" for command in COMMANDS[kind]],
+        *[f"- `{command}`" for command in commands_for(kind, evidence)],
         "",
         "## Rollback safety",
         *[f"- {item}" for item in ROLLBACK[kind]],
@@ -268,17 +286,18 @@ def content_brief(kind, lang, evidence, line, persona="calm"):
 
 
 def voice_agent_reply(kind, lang, question, history=None):
-    if kind not in SCRIPTS or kind == "unknown" or lang not in LANGUAGES:
+    if kind not in SPEECH_SCRIPTS or kind == "unknown" or lang not in LANGUAGES:
         raise ValueError
     if not isinstance(question, str) or not question.strip() or len(question) > 500:
         raise ValueError
     history = history or []
     if not isinstance(history, list) or len(history) > 8:
         raise ValueError
-    answer = SCRIPTS[kind][lang]
-    next_checks = CHECKS[kind][:2]
+    answer = SPEECH_SCRIPTS[kind][lang]
+    checks = CHECKS["python" if kind == "python-module" else kind]
+    next_checks = checks[:2]
     if history:
-        next_checks = CHECKS[kind][1:]
+        next_checks = checks[1:]
     return {
         "answer": answer,
         "next_checks": next_checks,
@@ -341,7 +360,7 @@ def cowork_workspace(log, lang, owner=None, severity="medium", collaborators=Non
     line = found["line"]
     assignees = [owner, *team] or [owner]
     checklist = []
-    commands = COMMANDS[kind]
+    commands = commands_for(kind, evidence)
     for index, action in enumerate(CHECKS[kind]):
         command = commands[index] if index < len(commands) else commands[-1]
         checklist.append({
@@ -356,7 +375,7 @@ def cowork_workspace(log, lang, owner=None, severity="medium", collaborators=Non
         })
     heading = HEADINGS[kind]
     match = f"Line {line}: {evidence}" if line and evidence else "No recognized signature."
-    handoff = SCRIPTS[kind][lang]
+    handoff = scripts_for(kind, evidence)[lang]
     roster = ", ".join(team) if team else "none listed"
     escalation = (
         f"Escalate to {owner} if the next check does not explain {heading}. "
