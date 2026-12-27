@@ -6,9 +6,11 @@ import os
 import uuid
 import wave
 
+from pilot_markers import plain_markers
+
 
 def mentions_httpx(text):
-    return bool(re.search(r"(?<![\w.-])httpx(?![\w\[-]|\.\w)", text, re.IGNORECASE))
+    return bool(re.search(r"(?<![\w.-])httpx(?![\w\[-]|\.\w)", plain_markers(text), re.IGNORECASE))
 
 
 def question(path):

@@ -10,8 +10,6 @@ A build fails while you’re on call. CI Readback finds the first matching error
 - Offline interactive replay: [https://actions-nurse-voice.vercel.app/replay.html](https://actions-nurse-voice.vercel.app/replay.html) or [`replay.html`](replay.html)
 - Demo video: [Watch `demo.mp4` on GitHub](https://github.com/mangeshraut712/actions-nurse-voice/blob/main/demo.mp4)
 
-**Live demo:** [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
-
 **Try the incident on your phone**
 
 1. Choose **हिन्दी** and tap **Run 2:07 AM Live Demo**. The reviewed Hindi script appears while the network requests run.
@@ -42,6 +40,18 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 1. Run a sample in English or any of the 9 Indian languages with **Run 2:07 AM Live Demo**.
 2. Open **What ran live**. Inspect Token Factory (`gemma4` on `POST /v2/chat/completions`), Prism, the custom 105B voice loop, Content Studio (`GET /voices`), Cowork Managed Agents, Mayura and Bulbul step evidence. Token Factory rows show `prompt_tokens`, `completion_tokens` and `total_tokens` only when Sarvam returns `usage`. Missing usage stays blank rather than estimated.
 3. Export the redacted **Download receipt (.json)** or the **Download .md** handoff. The JSON file omits log lines, request bodies, transcripts, audio, API keys and provider output.
+
+### Trace a result back to the code
+
+| Question | What to check | Source |
+| --- | --- | --- |
+| Who found the failure? | The local parser can find the line even when the receipt shows zero live responses. | [Diagnosis](server.py#L1161) · [Offline checks](checks/verify_offline.py) |
+| Who suggested a reviewer? | Compare the Prism response with the routing source. A suggestion leaves the final decision with a human. | [Routing](server.py#L1914) · [Locale tests](tests/test_prism_locales.py) |
+| Did a hosted voice agent answer? | The public voice loop calls a conversational model. Only the separate Samvaad pilot tests a hosted audio turn. | [Public loop](server.py#L1460) · [Voice pilot](voice_triage.py) |
+| Did Cowork perform a handoff? | An inventory response only establishes that the list request succeeded. The optional pilot sends a synthetic incident to a managed agent. | [Inventory](server.py#L614) · [Handoff pilot](managed_handoff.py) |
+| Did the app generate speech? | Look for the speech step separately. A Content Studio voice list contains no generated audio. | [Voice list](server.py#L410) · [Receipt tests](tests/test_run_receipt.py) |
+
+**Evidence limits.** We verified hosted dashboard text replies. The SDK audio transport test used simulated responses. Neither establishes a deployed audio conversation. [Reproduce the agent checks](AGENT-PILOTS.md) or inspect the [fallback tests](tests/test_pilot_results.py).
 
 [Token Factory](https://docs.sarvam.ai/api/token-factory) serves open-weight models on `POST /v2/chat/completions` (`gemma4`, `glm5.3-flash`, `glm5.3`, `deepseekv4.1-flash-1017`). Live Prism verification defaults to `gemma4` and falls back to `reasoning_content` when a reasoning model leaves `content` null. 105B still uses `sarvam-105b-conversations` on the same chat endpoint, and Prism uses `POST /v2/systemone` (`sarvam-prism`). Chat completions report OpenAI-style `usage.prompt_tokens`, `usage.completion_tokens` and `usage.total_tokens`. Prism reports `usage.input_tokens` and `usage.output_tokens`; the receipt maps those to the same three fields and leaves a count `null` when the provider omitted it. Live Token Factory steps also appear on the JSON body as `token_factory` and `token_usage`. The custom voice loop calls `sarvam-105b-conversations`. Content Studio lists saved voices with `GET /voices` and can clone with `POST /voices/clone`. Cowork checks the Managed Agents inventory with `GET https://chat.sarvamclaw.sarvam.ai/v2/agents`.
 

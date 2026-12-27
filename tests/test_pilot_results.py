@@ -32,3 +32,13 @@ class PilotResults(unittest.TestCase):
                      'other/tests/test_client.py:8 httpx dependency-review']:
             send = Mock(side_effect=['conversation', text])
             self.assertEqual(managed_handoff.handoff('agent', 'test', send), managed_handoff.LOCAL)
+
+    def test_markdown_emphasis(self):
+        for mark in ['_', '__', '___']:
+            reply = ' '.join(mark + token + mark for token in
+                             ['tests/test_client.py:8', 'httpx', 'dependency-review'])
+            self.assertTrue(voice_triage.mentions_httpx(reply))
+            send = Mock(side_effect=['conversation', reply])
+            self.assertNotEqual(managed_handoff.handoff('agent', 'test', send), managed_handoff.LOCAL)
+        for token in ['my_httpx_client', '_httpx_old', 'foo__httpx__', '_httpx_-socks', '_httpx_.client']:
+            self.assertFalse(voice_triage.mentions_httpx(token))

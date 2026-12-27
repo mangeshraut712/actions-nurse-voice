@@ -6,6 +6,8 @@ import os
 import re
 import uuid
 
+from pilot_markers import plain_markers
+
 PROMPT = ("Synthetic CI fixture, Python build. File tests/test_client.py:8, import httpx. "
           "ModuleNotFoundError: No module named httpx. CODEOWNERS for tests/test_client.py "
           "is dependency-review. Give the three-line handoff using only this evidence.")
@@ -76,7 +78,8 @@ def handoff(agent, key, send=post):
         reply = send("/v1/responses", {"id": session, "agentId": agent,
                      "message": {"role": "user", "id": str(uuid.uuid4()),
                                  "parts": [{"type": "text", "text": PROMPT}]}}, key)
-        if isinstance(reply, str) and all(re.search(pattern, reply) for pattern in MARKERS):
+        plain = plain_markers(reply) if isinstance(reply, str) else ""
+        if all(re.search(pattern, plain) for pattern in MARKERS):
             return "Managed agent · review suggested handoff before acting\n" + "".join(
                 c for c in reply if c.isprintable() or c == "\n")
     except (ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
