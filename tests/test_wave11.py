@@ -438,6 +438,9 @@ class StatusAndHomepageTests(unittest.TestCase):
         by_name = {item["product"]: item for item in payload["capabilities"]}
         self.assertEqual(by_name["Token Factory"]["model"], "gemma4")
         self.assertIn("POST /v2/chat/completions", by_name["Token Factory"]["endpoint"])
+        for name, operation in (("Voice Agents", "custom_voice_loop"), ("Cowork", "list_agents")):
+            self.assertIs(by_name[name]["hosted_session"], False)
+            self.assertEqual(by_name[name]["operation"], operation)
         self.assertEqual(by_name["Voice Agents"]["model"], "sarvam-105b-conversations")
         self.assertIn("GET /voices", by_name["Content Studio"]["endpoint"])
         self.assertIn("chat.sarvamclaw.sarvam.ai/v2/agents", by_name["Cowork"]["endpoint"])
