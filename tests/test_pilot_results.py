@@ -42,3 +42,11 @@ class PilotResults(unittest.TestCase):
             self.assertNotEqual(managed_handoff.handoff('agent', 'test', send), managed_handoff.LOCAL)
         for token in ['my_httpx_client', '_httpx_old', 'foo__httpx__', '_httpx_-socks', '_httpx_.client']:
             self.assertFalse(voice_triage.mentions_httpx(token))
+
+    def test_punctuation_inside_emphasis(self):
+        reply = '_tests/test_client.py:8,_ __httpx.__ ___dependency-review!___'
+        self.assertTrue(voice_triage.mentions_httpx('_httpx._'))
+        send = Mock(side_effect=['conversation', reply])
+        self.assertNotEqual(managed_handoff.handoff('agent', 'test', send), managed_handoff.LOCAL)
+        for wrong in ['_httpx.client_', '_httpx-socks._', '_httpx._suffix']:
+            self.assertFalse(voice_triage.mentions_httpx(wrong))
