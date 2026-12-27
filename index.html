@@ -36,6 +36,12 @@
 <li>Export the redacted <strong>Download receipt (.json)</strong> or the <strong>Download .md</strong> handoff.</li>
 </ol>
 </details>
+<details class="judge-check" id="agentCases">
+<summary>Compare 3 agent draft tests · offline</summary>
+<p>These excerpts come from synthetic dashboard chats on 27 December 2026. Opening them makes no calls. They do not count toward the live receipt or verify voice audio.</p>
+<p>Compare the two Cowork cases. Does the agent name a reviewer before it has evidence?</p>
+<details><summary>01 · Samvaad · Hindi diagnosis</summary><p lang=hi>Python CI जॉब में कौन सा पैकेज किस लाइन पर नहीं मिला और सबसे पहले क्या जाँचूँ?</p><small>Response excerpts</small><blockquote lang=hi>दरअसल, Python CI जॉब में line 8 पर httpx पैकेज नहीं मिला है। आप सबसे पहले उसी CI environment में python -m pip show httpx चलाकर check कर लीजिए। वैसे, यह जॉब किस interpreter ने run किया था?</blockquote><p>The draft had the line 8 fixture in its instructions. It suggested inspecting the same environment before changing dependencies.</p></details><details><summary>02 · Cowork · No owner supplied</summary><p lang=en>Synthetic CI failure, Python build, line 8: ModuleNotFoundError: No module named httpx. Prepare a handoff for the dependency reviewer. Use only this text.</p><small>Response excerpts</small><blockquote lang=en>Human review — no module path or code owner is shown in the input.</blockquote><p>The answer also cited line 8 and httpx. A request for a dependency reviewer alone does not establish ownership.</p></details><details><summary>03 · Cowork · Explicit owner supplied</summary><p lang=en>Synthetic CI fixture, Python build. File tests/test_client.py:8, import httpx. ModuleNotFoundError: No module named httpx. CODEOWNERS for tests/test_client.py is dependency-review. Give the three-line handoff using only this evidence.</p><small>Response excerpts</small><blockquote lang=en>tests/test_client.py:8 — &quot;import httpx&quot; raises &quot;ModuleNotFoundError: No module named httpx&quot;.</blockquote><blockquote lang=en>dependency-review — CODEOWNERS names it owner of tests/test_client.py.</blockquote><p>The fixture explicitly supplies the owner. No repository lookup or assignment occurred.</p></details>
+</details>
 </section>
 <section id="pagerDemo" class="pager-demo" tabindex="-1" hidden aria-labelledby="pagerDemoTitle">
 <div class="row"><h2 id="pagerDemoTitle">2:07 AM pager incident</h2><small id="pagerDemoBadge" class="badge">demo</small></div>

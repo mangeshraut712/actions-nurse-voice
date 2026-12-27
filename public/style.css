@@ -184,3 +184,6 @@ footer{justify-content:center;font-size:14px;margin:24px 0 45px}footer svg{flex:
 .row.tools{flex-wrap:wrap}
 .pager-demo{scroll-margin-top:12px}
 .pager-demo:focus-visible{outline:3px solid #246c55;outline-offset:3px}
+#agentCases { overflow-wrap:anywhere }
+#agentCases details { padding:.7rem 0; border-top:1px solid currentColor }
+#agentCases blockquote { margin:.6rem 0; border-inline-start:3px solid currentColor; padding-inline-start:.8rem }
