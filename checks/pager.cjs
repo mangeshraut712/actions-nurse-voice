@@ -216,6 +216,14 @@ async function check(browser, width) {
   const lookup = evidence.find(step => step.endpoint === '/voices');
   assert.equal(lookup.method, 'GET');
   assert.equal(lookup.provider, 'Sarvam Content Studio');
+  await page.route('**/api/cowork', r => r.fulfill({
+    headers:headers(chatCalls({})), json:{mode:'live', handoff:'Check httpx', lang:'en'}
+  }), {times:1});
+  await page.click('#runPagerDemo');
+  await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  assert.match(await pill('cowork'), /^handoff/);
+  const coworkPill = page.locator('[data-product="cowork"] [data-pill]');
+  assert(await coworkPill.evaluate(el => el.classList.contains('live') && !el.classList.contains('offline')));
   // Keep play() unsettled after pause to verify that stopping is synchronous.
   await page.evaluate(() => {
     const player = document.querySelector('#demoAudio');

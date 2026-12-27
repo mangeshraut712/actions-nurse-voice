@@ -35,6 +35,8 @@ From the checkout, run `python3 checks/verify_offline.py`. The script ignores co
 
 ## 60-Second Judge Check
 
+[Try the two local agent pilots](AGENT-PILOTS.md) or open **Compare 3 agent draft tests** in the app. The examples are offline excerpts. Hosted text tests are separate from the public run receipt.
+
 Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/). Expand **60-Second Judge Check** under the demo controls.
 
 1. Run a sample in English or any of the 9 Indian languages with **Run 2:07 AM Live Demo**.
