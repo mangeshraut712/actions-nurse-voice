@@ -52,7 +52,7 @@ def post(path, body, key):
             if response.status not in (200, 201):
                 raise ValueError("Provider unavailable")
             if path == "/v1/conversations":
-                return json.loads(response.read(8192))["id"]
+                return json.loads(response.read())["id"]
             return read_turn(iter(lambda: response.readline(65537), b""))
     finally:
         conn.close()

@@ -43,3 +43,16 @@ class ManagedHandoff(unittest.TestCase):
             self.assertEqual(post("/v1/responses", {}, "fixture"), "ok")
             self.assertGreater(connection.call_args.kwargs["timeout"], 15)
             connection.return_value.close.assert_called_once()
+
+    def test_large_conversation_metadata_preserves_session(self):
+        import io
+        import json
+        from unittest.mock import patch
+        from managed_handoff import post
+        raw = json.dumps({"metadata": "x" * 12000, "id": "session"}).encode()
+        with patch("managed_handoff.http.client.HTTPSConnection") as connection:
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 201
+            response.read.side_effect = io.BytesIO(raw).read
+            self.assertEqual(post("/v1/conversations", {}, "fixture"), "session")
+            connection.return_value.close.assert_called_once()
