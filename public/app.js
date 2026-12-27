@@ -126,8 +126,8 @@ function applyUi() {
   $('run').textContent = labels.analyze;
   document.documentElement.lang = lang;
 }
-function reset() {
-  clearAgentTurn();
+function reset(options) {
+  clearAgentTurn(options);
   if (!result) currentLog = '';
   $('prismPlan').value = '';
   $('prismNotice').textContent = '';
@@ -186,7 +186,7 @@ function briefingFor(kind, evidence) {
   }
   return {speechKind:kind, scripts:copy.scripts[kind], commands:COMMANDS[kind]};
 }
-function renderLog(log, data) {
+function renderLog(log, data, options) {
   const briefing = briefingFor(data.kind, log.split(LINE_SPLIT)[data.line-1]);
   result = {...data, speechKind:briefing.speechKind, scripts:briefing.scripts};
   currentLog = log;
@@ -202,7 +202,7 @@ function renderLog(log, data) {
   revealMatch();
   $('match').textContent = result.line?'First match · Line '+result.line:'No recognized error · Include the first failure';
   buildNote();
-  reset();
+  reset(options);
 }
 async function analyze(log) {
   result = null;
@@ -221,7 +221,7 @@ async function analyze(log) {
     }
     if (data.latency_ms == null) data.latency_ms = Math.round(performance.now() - started);
     if (id !== version) return;
-    renderLog(log, data);
+    renderLog(log, data, {keepQuestion:true});
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
 
     enableHandoffExport();
@@ -1084,7 +1084,9 @@ function renderAgent(data) {
   card.textContent = (data.question || '') + ' → ' + data.answer + (data.next_checks?.length ? ' · Next: ' + data.next_checks.join(' ') : '');
   $('agentHistory').append(card);
 }
+let playbackVersion = 0;
 function clearAgentAudio() {
+  playbackVersion++;
   const audio = $('agentAudio');
   $('agentListen').disabled = true;
   audio.onerror = null;
@@ -1092,24 +1094,24 @@ function clearAgentAudio() {
   audio.removeAttribute('src');
   audio.load();
 }
-function clearAgentTurn() {
+function clearAgentTurn({keepQuestion = false} = {}) {
   agentAbort?.abort();
   agentAbort = null;
   agentSession = null;
   clearAgentAudio();
   $('agentHistory').replaceChildren();
-  $('agentQuestion').value = $('agentQuestion').defaultValue;
+  if (!keepQuestion) $('agentQuestion').value = $('agentQuestion').defaultValue;
   $('agentNotice').textContent = '';
 }
 async function replayAgentAudio() {
   const audio = $('agentAudio');
   if (!audio.src) return;
-  const src = audio.src;
+  const attempt = ++playbackVersion;
   try {
     audio.currentTime = 0;
     await audio.play();
   } catch {
-    if (audio.src === src) $('agentNotice').textContent = 'Press play to hear the spoken readback.';
+    if (attempt === playbackVersion) $('agentNotice').textContent = 'Press play to hear the spoken readback.';
   }
 }
 $('agentTurn').onclick = async () => {

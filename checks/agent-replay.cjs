@@ -63,6 +63,37 @@ async function checkReset(browser, width) {
       $('agentListen').disabled && $('agentQuestion').value !== 'old incident question' && !agentSession};
   });
   assert.deepEqual(state, {requests:['/api/voice-agent/turn'], plays:2, same:true, ready:true, empty:true});
+  const races = await p.evaluate(async b64 => {
+    const original = window.fetch;
+    const audio = $('agentAudio');
+    live = true;
+    try {
+      let finish;
+      window.fetch = () => new Promise(resolve => {finish = resolve});
+      const analysis = analyze("ModuleNotFoundError: No module named 'pandas'");
+      $('agentQuestion').value = 'What should I install?';
+      finish(Response.json({kind:'python', line:1, scripts:copy.scripts.python}));
+      await analysis;
+      const question = $('agentQuestion').value;
+      window.fetch = async () => Response.json({mode:'live', answer:'fixture', audio:b64});
+      let rejectFirst;
+      audio.play = () => new Promise((_, reject) => {rejectFirst = reject});
+      const first = $('agentTurn').onclick();
+      for (let i = 0; !rejectFirst && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      audio.play = async () => {};
+      await $('agentTurn').onclick();
+      rejectFirst(new Error('superseded'));
+      await first;
+      return {question, notice:$('agentNotice').textContent};
+    } finally {
+      window.fetch = original;
+      delete audio.play;
+      clearAgentTurn();
+      live = false;
+    }
+  }, silence.toString('base64'));
+  assert.equal(races.question, 'What should I install?');
+  assert.match(races.notice, /Spoken readback ready/);
   const states = await p.evaluate(async () => {
     const original = window.fetch;
     const snapshots = {};
