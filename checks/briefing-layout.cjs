@@ -38,6 +38,46 @@ async function check(browser, width) {
     assert.equal(state.text, scripts[lang]);
     assert(state.top >= 0 && state.bottom <= height, JSON.stringify({width, lang, bottom:state.bottom}));
   }
+  // The demo focuses #pagerDemo. Verify each stop before the receipt.
+  const summary = page.locator('#receiptDetails summary');
+  for (const selector of ['#demoPlay:enabled', '#translationComparison summary']) {
+    const stop = page.locator(selector);
+    if (!await stop.isVisible()) continue;
+    await page.keyboard.press('Tab');
+    assert(await stop.evaluate(el => el === document.activeElement), selector);
+  }
+  await page.keyboard.press('Tab');
+  assert(await summary.evaluate(el => el === document.activeElement), 'Receipt summary unreachable');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  const receipt = page.locator('#downloadReceipt');
+  assert(await receipt.evaluate(el => el === document.activeElement), 'Download unreachable');
+  const contrast = await receipt.evaluate(button => {
+    const luminance = rgb => {
+      const match = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(rgb);
+      if (!match) throw new Error('Expected opaque RGB, got ' + rgb);
+      const channels = match.slice(1).map(value => {
+        const c = Number(value) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    };
+    const style = getComputedStyle(button);
+    const a = luminance(style.color);
+    const b = luminance(style.backgroundColor);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+  assert(contrast >= 4.5, 'Receipt download text contrast ' + contrast.toFixed(2));
+  const box = await receipt.boundingBox();
+  assert(box && box.x >= 0 && box.x + box.width <= width && box.height >= 44);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+  assert.equal(download.suggestedFilename(), 'ci-readback-receipt.json');
+  const data = JSON.parse(await require('node:fs/promises').readFile(await download.path(), 'utf8'));
+  assert.equal(data.schema, 'ci-readback/1');
+  assert.equal(data.language, languages.at(-1));
+  assert.equal(data.confirmedResponses, 0);
+  assert(data.steps.length && data.steps.every(step => step.state !== 'Pending'));
+  console.log(width, 'receipt contrast', contrast.toFixed(2), 'keyboard download passed');
   assert.deepEqual(errors, []);
   await page.close();
   console.log(width + '×' + height, 'all ten reviewed scripts visible, focus and width passed');
