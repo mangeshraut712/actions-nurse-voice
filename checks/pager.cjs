@@ -210,6 +210,9 @@ async function check(browser, width) {
   assert.equal(evidence.find(x => x.route === '/api/voice-agent/turn').service, 'Token Factory');
   assert.equal(evidence.find(x => x.endpoint === '/v2/agents').service, 'Managed Agents inventory');
   assert.match(await pill('voice-agents'), /^105B loop/);
+  const voicePill = page.locator('[data-product="voice-agents"] [data-pill]');
+  assert(await voicePill.evaluate(el => el.classList.contains('live') && !el.classList.contains('offline')));
+  assert(await page.locator('[data-product="cowork"] [data-pill].offline').count());
   const lookup = evidence.find(step => step.endpoint === '/voices');
   assert.equal(lookup.method, 'GET');
   assert.equal(lookup.provider, 'Sarvam Content Studio');

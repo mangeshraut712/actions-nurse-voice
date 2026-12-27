@@ -1432,7 +1432,7 @@ function pulseProduct(id, latency, mode) {
   node.classList.add('lit');
   const workflow = {'voice-agents':'105B loop', cowork:'handoff'}[id];
   const resolved = workflow && mode === 'live' ? workflow : mode || (live ? 'local' : 'offline');
-  const pillMode = resolved === 'live' ? 'live' : 'offline';
+  const pillMode = mode === 'live' ? 'live' : 'offline';
   setNodePill(id, latency != null ? resolved+' · '+Math.round(latency)+' ms' : resolved, pillMode);
   window.setTimeout(() => node.classList.remove('lit'), 900);
 }
