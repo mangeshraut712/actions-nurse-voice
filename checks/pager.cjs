@@ -201,14 +201,14 @@ async function check(browser, width) {
   const lookup = (await receiptFile()).steps.find(step => step.endpoint === '/voices');
   assert.equal(lookup.method, 'GET');
   assert.equal(lookup.provider, 'Sarvam Content Studio');
-  // Model a pending play() rejected by pause() during a log change.
+  // Keep play() unsettled after pause to verify that stopping is synchronous.
   await page.evaluate(() => {
     const player = document.querySelector('#demoAudio');
     player.play = () => new Promise((resolve, reject) => {
       player.pause = () => {
         delete player.pause;
         delete player.play;
-        reject(new DOMException('Interrupted', 'AbortError'));
+        window.finishPlayback = () => reject(new DOMException('Interrupted', 'AbortError'));
       };
     });
   });
@@ -219,6 +219,12 @@ async function check(browser, width) {
   assert.equal(playing.runStatus, 'running');
   assert(!playing.steps.some(step => step.state === 'Pending'));
   await page.click('#edit');
+  assert(await page.isDisabled('#runPagerDemo'));
+  assert.equal((await receiptFile()).runStatus, 'stopped');
+  await page.evaluate(() => {
+    window.finishPlayback();
+    delete window.finishPlayback;
+  });
   await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
   assert.equal((await receiptFile()).runStatus, 'stopped');
   assert.match(await page.innerText('#pagerDemoNotice'), /stopped because the log changed/);

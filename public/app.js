@@ -1762,14 +1762,16 @@ async function runPagerDemo() {
   const run = demoAbort = new AbortController();
   const signal = run.signal;
   let analysisSignal;
+  const {requestStep, setStatus} = startReceipt(signal);
   const stopDemo = () => {
+    // Playback and replay loading may still be awaiting a browser promise.
+    setStatus('stopped');
     run.abort();
     $('demoAudio').pause();
     $('demoPlay').disabled = true;
     $('pagerDemoBadge').textContent = 'stopped';
     notice('Pager demo stopped because the log changed.');
   };
-  const {requestStep, setStatus} = startReceipt(signal);
   const button = $('runPagerDemo');
   button.disabled = true;
   const selectors = document.querySelectorAll('#demoLangs button, #languages button');
