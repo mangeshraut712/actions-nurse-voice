@@ -1,9 +1,16 @@
 """Test the CI Readback Samvaad agent with a short, synthetic Hindi question."""
 import asyncio
+import re
 import sys
 import os
 import uuid
 import wave
+
+from pilot_markers import plain_markers
+
+
+def mentions_httpx(text):
+    return bool(re.search(r"(?<![\w.-])httpx(?![\w\[-]|\.\w)", plain_markers(text), re.IGNORECASE))
 
 
 def question(path):
@@ -55,7 +62,7 @@ async def triage(data):
         nonlocal heard
         if msg.role == Role.USER and msg.content.strip():
             heard = True
-        elif heard and msg.role == Role.BOT and "httpx" in msg.content.lower():
+        elif heard and msg.role == Role.BOT and mentions_httpx(msg.content):
             answered.set()
 
     agent = AsyncSamvaadAgent(api_key=SecretStr(os.environ["SAMVAAD_API_KEY"]),
@@ -69,10 +76,12 @@ if __name__ == "__main__":
     parser.add_argument("--live", metavar="SYNTHETIC_WAV", help="Send the sample to Samvaad. Uses provider credits.")
     args = parser.parse_args()
     ok = False
-    if args.live:
+    if args.live is not None:
         try:
             ok = asyncio.run(triage(question(args.live)))
         except Exception:
             print("Voice test unavailable. Check SDK, configuration and WAV format.")
     print("Samvaad transcript mentioned httpx after user speech. Audio quality unverified." if ok
           else "Offline sample · line 8 is missing httpx. Check python -m pip show httpx.")
+    if args.live is not None and not ok:
+        sys.exit(1)
