@@ -42,7 +42,8 @@ def read_turn(stream):
 
 
 def post(path, body, key):
-    conn = http.client.HTTPSConnection("chat.sarvamclaw.sarvam.ai", timeout=15)
+    # Allow a quiet interval beyond the 15-second event-stream heartbeat.
+    conn = http.client.HTTPSConnection("chat.sarvamclaw.sarvam.ai", timeout=45 if path == "/v1/responses" else 15)
     try:
         conn.request("POST", path, json.dumps(body), {
             "Authorization": "Bearer " + key, "Content-Type": "application/json",

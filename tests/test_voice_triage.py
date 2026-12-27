@@ -36,3 +36,19 @@ class VoicePilot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(agent.send_audio.await_count, 2)
         agent.send_audio.assert_awaited_with(bytes(640))
         agent.stop.assert_awaited_once()
+
+    async def test_failed_stop_preserves_answer(self):
+        for error in [TimeoutError(), RuntimeError("stop failed")]:
+            agent = AsyncMock()
+            agent.stop.side_effect = error
+            answer = asyncio.Event()
+            answer.set()
+            self.assertTrue(await run(agent, b'', answer))
+            agent.stop.assert_awaited_once()
+
+    async def test_session_timeout_still_stops(self):
+        agent = AsyncMock()
+        agent.start.side_effect = asyncio.Event().wait
+        with self.assertRaises(TimeoutError):
+            await run(agent, b'', asyncio.Event(), timeout=.02)
+        agent.stop.assert_awaited_once()

@@ -1,5 +1,6 @@
 """Test the CI Readback Samvaad agent with a short, synthetic Hindi question."""
 import asyncio
+import sys
 import os
 import uuid
 import wave
@@ -18,21 +19,25 @@ def question(path):
         return data
 
 
-async def run(agent, data, answered):
+async def run(agent, data, answered, timeout=30):
     try:
-        await agent.start()
-        await agent.wait_for_connect(timeout=5.0)
-        for i in range(0, len(data), 640):
-            await agent.send_audio(data[i:i+640].ljust(640, b'\0'))
-            await asyncio.sleep(.02)
-        for _ in range(500):
-            if answered.is_set():
-                return True
-            await agent.send_audio(bytes(640))
-            await asyncio.sleep(.02)
-        return answered.is_set()
+        async with asyncio.timeout(timeout):
+            await agent.start()
+            await agent.wait_for_connect(timeout=5.0)
+            for i in range(0, len(data), 640):
+                await agent.send_audio(data[i:i+640].ljust(640, b'\0'))
+                await asyncio.sleep(.02)
+            for _ in range(500):
+                if answered.is_set():
+                    return True
+                await agent.send_audio(bytes(640))
+                await asyncio.sleep(.02)
+            return answered.is_set()
     finally:
-        await asyncio.wait_for(agent.stop(), 3)
+        try:
+            await asyncio.wait_for(agent.stop(), 3)
+        except Exception:
+            print("Voice session shutdown unconfirmed. Check the agent console.", file=sys.stderr)
 
 
 async def triage(data):
@@ -55,7 +60,7 @@ async def triage(data):
 
     agent = AsyncSamvaadAgent(api_key=SecretStr(os.environ["SAMVAAD_API_KEY"]),
         config=config, transcript_callback=transcript)
-    return await asyncio.wait_for(run(agent, data, answered), 30)
+    return await run(agent, data, answered)
 
 
 if __name__ == "__main__":

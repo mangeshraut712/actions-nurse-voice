@@ -31,3 +31,15 @@ class ManagedHandoff(unittest.TestCase):
                       [delta, b'data: {"type":"error"}', stop, done]):
             with self.assertRaises(ValueError):
                 read_turn(lines)
+
+    def test_stream_allows_keepalive_margin(self):
+        from unittest.mock import patch
+        from managed_handoff import post
+        with patch("managed_handoff.http.client.HTTPSConnection") as connection:
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.readline.side_effect = [b": ping", b'data: {"type":"text-delta","delta":"ok"}',
+                b'data: {"type":"finish","finishReason":"stop"}', b'data: [DONE]']
+            self.assertEqual(post("/v1/responses", {}, "fixture"), "ok")
+            self.assertGreater(connection.call_args.kwargs["timeout"], 15)
+            connection.return_value.close.assert_called_once()
