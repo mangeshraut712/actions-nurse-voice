@@ -126,7 +126,8 @@ function applyUi() {
   $('run').textContent = labels.analyze;
   document.documentElement.lang = lang;
 }
-function reset() {
+function reset(options) {
+  clearAgentTurn(options);
   if (!result) currentLog = '';
   $('prismPlan').value = '';
   $('prismNotice').textContent = '';
@@ -185,11 +186,7 @@ function briefingFor(kind, evidence) {
   }
   return {speechKind:kind, scripts:copy.scripts[kind], commands:COMMANDS[kind]};
 }
-function renderLog(log, data) {
-  agentAbort?.abort();
-  agentSession = null;
-  $('agentAudio').pause();
-  $('agentListen').disabled = true;
+function renderLog(log, data, options) {
   const briefing = briefingFor(data.kind, log.split(LINE_SPLIT)[data.line-1]);
   result = {...data, speechKind:briefing.speechKind, scripts:briefing.scripts};
   currentLog = log;
@@ -205,7 +202,7 @@ function renderLog(log, data) {
   revealMatch();
   $('match').textContent = result.line?'First match · Line '+result.line:'No recognized error · Include the first failure';
   buildNote();
-  reset();
+  reset(options);
 }
 async function analyze(log) {
   result = null;
@@ -224,7 +221,7 @@ async function analyze(log) {
     }
     if (data.latency_ms == null) data.latency_ms = Math.round(performance.now() - started);
     if (id !== version) return;
-    renderLog(log, data);
+    renderLog(log, data, {keepQuestion:true});
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
 
     enableHandoffExport();
@@ -1087,42 +1084,86 @@ function renderAgent(data) {
   card.textContent = (data.question || '') + ' → ' + data.answer + (data.next_checks?.length ? ' · Next: ' + data.next_checks.join(' ') : '');
   $('agentHistory').append(card);
 }
-async function playAgentAudio(b64) {
-  if (!b64) return;
-  const binary = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const blob = new Blob([binary], {type:'audio/wav'});
-  if ($('agentAudio').src) URL.revokeObjectURL($('agentAudio').src);
-  $('agentAudio').src = URL.createObjectURL(blob);
-  try { await $('agentAudio').play(); } catch { $('agentNotice').textContent = 'Press play to hear the spoken readback.'; }
+let playbackVersion = 0;
+function clearAgentAudio() {
+  playbackVersion++;
+  const audio = $('agentAudio');
+  $('agentListen').disabled = true;
+  audio.onerror = null;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+}
+function clearAgentTurn({keepQuestion = false} = {}) {
+  agentAbort?.abort();
+  agentAbort = null;
+  agentSession = null;
+  clearAgentAudio();
+  $('agentHistory').replaceChildren();
+  if (!keepQuestion) $('agentQuestion').value = $('agentQuestion').defaultValue;
+  $('agentNotice').textContent = '';
+}
+async function replayAgentAudio() {
+  const audio = $('agentAudio');
+  if (!audio.src) return;
+  const attempt = ++playbackVersion;
+  try {
+    audio.currentTime = 0;
+    await audio.play();
+  } catch {
+    if (attempt === playbackVersion) $('agentNotice').textContent = 'Press play to hear the spoken readback.';
+  }
 }
 $('agentTurn').onclick = async () => {
   if (!result) return $('agentNotice').textContent = 'Analyze a log first.';
   agentAbort?.abort();
+  clearAgentAudio();
   agentAbort = new AbortController();
+  const signal = agentAbort.signal;
   const question = $('agentQuestion').value.trim();
   $('agentNotice').textContent = live ? 'Running voice-agent turn…' : 'Simulating hands-free triage…';
   try {
     let data;
     if (live) {
       const res = await fetch('/api/voice-agent/turn',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({lang, kind: result.speechKind, question, session: agentSession}), signal: agentAbort.signal});
+        body:JSON.stringify({lang, kind: result.speechKind, question, session: agentSession}), signal});
       if (!res.ok) throw Error((await res.json()).error);
       data = await res.json();
     } else {
       data = {session:'static', question, answer: result.scripts[lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
     }
-    if (data.cancelled) return;
+    if (signal.aborted || data.cancelled) return;
     agentSession = data.session;
     renderAgent(data);
     pulseProduct('voice-agents', null, data.mode);
-    $('agentListen').disabled = !data.audio && !recordedClip();
-    if (data.audio) await playAgentAudio(data.audio);
-    else if (!live && recordedClip() && result.kind==='python') {
-      $('agentAudio').src = 'data:audio/mpeg;base64,' + recordedClip().answer;
-      try { await $('agentAudio').play(); } catch {}
+    // A valid answer should survive a broken audio attachment.
+    const audio = $('agentAudio');
+    const unavailable = () => {
+      if (signal.aborted) return;
+      clearAgentAudio();
+      $('agentNotice').textContent = 'Text response ready. Audio unavailable.';
+    };
+    audio.onerror = unavailable;
+    try {
+      if (data.audio) {
+        // Validate before assigning. WebKit can reject this WAV as a blob URL.
+        atob(data.audio);
+        audio.src = 'data:audio/wav;base64,' + data.audio;
+      } else if (recordedClip()) {
+        audio.src = 'data:audio/mpeg;base64,' + recordedClip().answer;
+      }
+    } catch {
+      unavailable();
+      return;
     }
-    $('agentNotice').textContent = data.mode==='live' ? 'Spoken readback ready. Cancel stops playback.' : 'Offline voice-agent simulation. Verify the next checks locally.';
+    const available = !!$('agentAudio').src;
+    $('agentListen').disabled = !available;
+    $('agentNotice').textContent = data.mode === 'live'
+      ? (available ? 'Spoken readback ready. Cancel stops playback.' : 'Text response ready. Audio unavailable.')
+      : 'Offline voice-agent simulation. Verify the next checks locally.';
+    if (available) await replayAgentAudio();
   } catch (e) {
+    if (signal.aborted) return;
     if (e.name !== 'AbortError') {
       const data = {session: agentSession || 'local', question, answer: result.scripts[lang], next_checks: CHECKS[result.kind].slice(0,2), mode:'offline', audio:null};
       renderAgent(data);
@@ -1131,16 +1172,14 @@ $('agentTurn').onclick = async () => {
   }
 };
 $('agentCancel').onclick = async () => {
-  agentAbort?.abort();
-  $('agentAudio').pause();
-  if (live && agentSession) {
-    try { await post('/api/voice-agent/turn',{lang, cancel:true, session:agentSession}); } catch {}
-  }
-  agentSession = null;
-  $('agentHistory').replaceChildren();
+  const session = agentSession;
+  clearAgentTurn();
   $('agentNotice').textContent = 'Voice-agent turn cancelled.';
+  if (live && session) {
+    try { await post('/api/voice-agent/turn',{lang, cancel:true, session}); } catch {}
+  }
 };
-$('agentListen').onclick = () => $('agentTurn').click();
+$('agentListen').onclick = replayAgentAudio;
 $('runStudio').onclick = async () => {
   const requestVersion = version;
   if (!result) return $('studioNotice').textContent = 'Analyze a log first.';
