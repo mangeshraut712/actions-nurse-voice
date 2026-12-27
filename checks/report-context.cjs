@@ -31,6 +31,20 @@ async function checkReset(browser, width) {
   await report.fill("ModuleNotFoundError: No module named 'numpy'");
   assert.equal(await p.inputValue('#prismPlan'), '');
   assert.match((await plan()).evidence_line, /numpy/);
+  await p.selectOption('#prismFactoryModel','glm5.3');
+  assert.equal(await p.inputValue('#prismPlan'), '');
+  assert.match(await p.textContent('#prismNotice'), /Model changed/);
+  await plan();
+  await p.evaluate(async () => {
+    const original = window.fetch;
+    try {
+      live = true;
+      window.fetch = async () => { throw new Error('simulated outage'); };
+      await $('runPrism').onclick();
+    } finally { window.fetch = original; live = false; }
+  });
+  assert.equal(await p.inputValue('#prismPlan'), '');
+  assert.match(await p.textContent('#prismNotice'), /Could not build/);
   await sample('python');
   await sample('unknown');
   const next = await plan();

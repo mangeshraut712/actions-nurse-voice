@@ -1291,14 +1291,18 @@ $('downloadStudioAudio').onclick = () => {
   link.href = url; link.download = studioFile.replace(/\.md$/, '.wav'); link.click();
   URL.revokeObjectURL(url);
 };
-$('prismReport').oninput = () => {
+function invalidatePrismPlan(field) {
   prismRevision++;
   $('prismPlan').value = '';
-  $('prismNotice').textContent = 'Report changed. Run Prism again to update the plan.';
-};
+  $('prismNotice').textContent = field + ' changed. Run Prism again to update the plan.';
+}
+$('prismReport').oninput = () => invalidatePrismPlan('Report');
+$('prismFactoryModel').onchange = () => invalidatePrismPlan('Model');
 $('runPrism').onclick = async () => {
   const requestVersion = version;
   const revision = ++prismRevision;
+  $('prismPlan').value = '';
+  $('prismNotice').textContent = 'Building remediation plan…';
   if (!currentLog.trim()) return $('prismNotice').textContent = 'Analyze a log first.';
   try {
     const data = live
