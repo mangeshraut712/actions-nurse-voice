@@ -127,10 +127,24 @@ function applyUi() {
   document.documentElement.lang = lang;
 }
 function reset() {
+  if (!result) currentLog = '';
+  $('prismPlan').value = '';
+  $('prismNotice').textContent = '';
+  $('dictateNotice').textContent = '';
   clearChat();
   briefingPending = false;
   version++;
   clearCoworkExport();
+  enableHandoffExport();
+  applyStudioBrief({});
+  $('studioNotice').textContent = '';
+  const previewAudio = $('studioCloneAudio');
+  if (previewAudio.src) {
+    previewAudio.pause();
+    URL.revokeObjectURL(previewAudio.src);
+    previewAudio.removeAttribute('src');
+    previewAudio.load();
+  }
   controller?.abort();
   controller = new AbortController();
   audio.pause();
@@ -144,7 +158,9 @@ function reset() {
   $('script').lang = lang;
   $('script').textContent = result?.scripts[lang] || '';
   applyUi();
+  $('copyNote').disabled = !result;
   if (result) buildNote();
+  else $('note').value = '';
   if (!result) message('Waiting for log');
   else if (!live) message(recordedClip() ? 'Press play for the recorded Sarvam replay' : 'Static demo · read the briefing below');
   else message('Press play to generate voice');
@@ -353,7 +369,7 @@ function controls(working=false) {
   $('translate').disabled = !live || working || !result;
   const dictating = dictateRecorder?.state==='recording';
   $('dictateRecord').textContent = dictating ? '■ Stop' : '● Dictate';
-  $('dictateRecord').disabled = !live || (!dictating && (working || !!dictateClip || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder));
+  $('dictateRecord').disabled = !result || !live || (!dictating && (working || !!dictateClip || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder));
   $('dictateSend').disabled = !live || working || !dictateClip;
   for (const el of document.querySelectorAll('#review button,#prompts button,.listen'))
     el.disabled = working || recording || !!clip && !$('review').contains(el);
@@ -581,6 +597,7 @@ function abortDictate() {
 $('dictateDiscard').onclick=()=>{discardDictate();controls();$('dictateNotice').textContent='Dictation discarded.';};
 $('dictateRecord').onclick=async()=>{
   if(dictateRecorder?.state==='recording'){dictateRecorder.stop();return;}
+  if (!result) return;
   const session = ++dictateSession;
   dictateAborted = false;
   pauseAll();
@@ -637,6 +654,7 @@ $('dictateSend').onclick=()=>task('Transcribing incident note…',async signal=>
     reader.onerror=()=>reject(new Error('transcript'));
     reader.readAsDataURL(dictateClip);
   });
+  if (signal.aborted || !result) return;
   const data=await (await send('/api/dictate',{audio:encoded,lang,log:currentLog},signal)).json();
   pulseProduct('dictate', null, 'live');
   if(signal.aborted)return;
@@ -1124,6 +1142,7 @@ $('agentCancel').onclick = async () => {
 };
 $('agentListen').onclick = () => $('agentTurn').click();
 $('runStudio').onclick = async () => {
+  const requestVersion = version;
   if (!result) return $('studioNotice').textContent = 'Analyze a log first.';
   const lines = currentLog.split(LINE_SPLIT);
   const evidence = result.line ? (lines[result.line-1] || '').replace(/\x1b\[[0-9;]*m/g,'').trim() : null;
@@ -1131,6 +1150,7 @@ $('runStudio').onclick = async () => {
     const data = live
       ? await (await post('/api/content-studio/brief',{kind:result.kind, lang, evidence, line:result.line, persona:$('studioPersona').value, speak:$('studioSpeak').checked})).json()
       : localStudio();
+    if (requestVersion !== version) return;
     $('studioMarkdown').value = data.markdown;
     pulseProduct('content-studio', null, data.mode);
     studioFile = data.filename;
@@ -1139,6 +1159,7 @@ $('runStudio').onclick = async () => {
     $('downloadStudioAudio').disabled = !studioAudio;
     $('studioNotice').textContent = data.notice || 'Incident brief ready.';
   } catch {
+    if (requestVersion !== version) return;
     $('studioNotice').textContent = 'Could not generate the incident brief.';
   }
 };
@@ -1175,6 +1196,7 @@ if ($('listStudioVoices')) $('listStudioVoices').onclick = () => listStudioVoice
   $('studioNotice').textContent = 'Could not list Content Studio voices.';
 });
 if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
+  const requestVersion = version;
   const spoken = ($('studioMarkdown').value || '').split('\n').find(line => line.trim()) || 'Check the failing CI step.';
   const text = spoken.replace(/^#+\s*/, '').slice(0, 240);
   const voiceId = ($('studioVoiceId')?.value || '').trim();
@@ -1193,6 +1215,7 @@ if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
         reader.readAsDataURL(file);
       });
     }
+    if (requestVersion !== version) return;
     if (!voiceId && !refAudio) {
       $('studioNotice').textContent = 'Enter a saved voice ID or choose a reference clip.';
       return;
@@ -1203,6 +1226,7 @@ if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
     const data = live
       ? await (await post('/api/voice-clone', payload)).json()
       : {mode:'offline', audio:null, notice:'Keyless mode skips cloned-voice synthesis.'};
+    if (requestVersion !== version) return;
     if (data.audio && $('studioCloneAudio')) {
       const binary = Uint8Array.from(atob(data.audio), c => c.charCodeAt(0));
       $('studioCloneAudio').src = URL.createObjectURL(new Blob([binary], {type:'audio/wav'}));
@@ -1210,6 +1234,7 @@ if ($('cloneStudioVoice')) $('cloneStudioVoice').onclick = async () => {
     pulseProduct('content-studio', data.latency_ms, data.mode === 'live' ? 'live' : 'offline');
     $('studioNotice').textContent = data.notice || (data.mode === 'live' ? 'Cloned-voice readback ready.' : 'Cloned-voice synthesis stayed offline.');
   } catch {
+    if (requestVersion !== version) return;
     $('studioNotice').textContent = 'Could not synthesize the cloned-voice readback.';
   }
 };
@@ -1223,14 +1248,17 @@ $('downloadStudioAudio').onclick = () => {
   URL.revokeObjectURL(url);
 };
 $('runPrism').onclick = async () => {
+  const requestVersion = version;
   if (!currentLog.trim()) return $('prismNotice').textContent = 'Analyze a log first.';
   try {
     const data = live
       ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang, model: $('prismFactoryModel')?.value || 'gemma4'})).json()
       : localPrism(currentLog, $('prismReport').value);
+    if (requestVersion !== version) return;
     $('prismPlan').value = JSON.stringify(data, null, 2);
     showPrismEvidence(data);
   } catch {
+    if (requestVersion !== version) return;
     $('prismNotice').textContent = 'Could not build the remediation plan.';
   }
 };
@@ -1310,6 +1338,7 @@ function renderCowork(data) {
   enableHandoffExport();
 }
 $('runCowork').onclick = async () => {
+  const requestVersion = version;
   if (!currentLog.trim()) return $('coworkNotice').textContent = 'Analyze a log first.';
   $('coworkNotice').textContent = live ? 'Opening Cowork workspace…' : 'Building offline Cowork workspace…';
   try {
@@ -1330,6 +1359,7 @@ $('runCowork').onclick = async () => {
         if (parseError?.name === 'AbortError') throw parseError;
         body = null;
       }
+      if (requestVersion !== version) return;
       if (res.status === 400) {
         $('coworkNotice').textContent = (body && body.error) || 'Invalid Cowork request.';
         return;
@@ -1340,6 +1370,7 @@ $('runCowork').onclick = async () => {
     } else {
       data = localCowork();
     }
+    if (requestVersion !== version) return;
     renderCowork(data);
     pulseProduct('cowork', data.latency_ms, data.mode === 'live' ? 'live' : (live ? 'local' : 'offline'));
     showTelemetry('coworkTelemetry', data, data.mode === 'live' ? 'sarvam-105b-conversations' : 'offline-copybook');
@@ -1350,6 +1381,7 @@ $('runCowork').onclick = async () => {
     }
     $('coworkNotice').textContent = data.notice || ('Cowork workspace · '+data.mode);
   } catch (error) {
+    if (requestVersion !== version) return;
     if (error?.name === 'AbortError') {
       $('coworkNotice').textContent = 'Cowork request cancelled.';
       return;
