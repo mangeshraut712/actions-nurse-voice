@@ -12,3 +12,7 @@ Use only a verified free balance with paid fallback disabled. Keep configuration
 The Voice Agents draft answered a Hindi follow-up with line 8, `httpx` and `python -m pip show httpx`. It explicitly denied changing the build. Cowork Playground first proposed the owner named in a synthetic CODEOWNERS fixture. On a different synthetic incident at `src/payroll.py:19`, it preserved `rich` and left the reviewer unassigned. These were hosted dashboard text turns. The CLI transports have only been tested with simulations. Neither audio quality nor deployed execution is verified.
 
 For the voice pilot install the headless SDK with `python3 -m pip install sarvam-conv-ai-sdk==1.1.1` in a Python 3.11+ environment. Configure the voice agent with the synthetic Python import failure on line 8 and ask it to preserve httpx and suggest one read-only check. Configure the handoff agent to use only supplied evidence, quote the source location, suggest one reversible check and defer to a human when the owner is missing. Disable external tools.
+
+## Reading the exit status
+
+Without arguments, both commands print a local example and exit 0. With `--live`, a fallback prints the offline example and exits 1. A successful live check requires a matching transcript or handoff. For example, httpx-socks alone cannot satisfy the httpx check. Always inspect the answer for meaning. A matching response cannot establish audio quality or leaderboard credit.

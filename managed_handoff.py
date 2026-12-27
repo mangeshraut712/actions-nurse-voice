@@ -3,6 +3,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import uuid
 
 PROMPT = ("Synthetic CI fixture, Python build. File tests/test_client.py:8, import httpx. "
@@ -58,6 +59,13 @@ def post(path, body, key):
         conn.close()
 
 
+MARKERS = (
+    r"(?<![\w/.-])tests/test_client\.py:8(?!\w|\.\d)",
+    r"(?<![\w.-])httpx(?![\w\[-]|\.\w)",
+    r"(?<![\w.-])dependency-review(?![\w-]|\.\w)",
+)
+
+
 def handoff(agent, key, send=post):
     if not agent or not key:
         return LOCAL
@@ -68,7 +76,7 @@ def handoff(agent, key, send=post):
         reply = send("/v1/responses", {"id": session, "agentId": agent,
                      "message": {"role": "user", "id": str(uuid.uuid4()),
                                  "parts": [{"type": "text", "text": PROMPT}]}}, key)
-        if isinstance(reply, str) and all(token in reply for token in ("tests/test_client.py:8", "httpx", "dependency-review")):
+        if isinstance(reply, str) and all(re.search(pattern, reply) for pattern in MARKERS):
             return "Managed agent · review suggested handoff before acting\n" + "".join(
                 c for c in reply if c.isprintable() or c == "\n")
     except (ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
@@ -80,4 +88,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Send one synthetic turn. Uses provider credits.")
     args = parser.parse_args()
-    print(handoff(os.getenv("CI_READBACK_AGENT_ID"), os.getenv("SARVAM_API_KEY")) if args.live else LOCAL)
+    result = handoff(os.getenv("CI_READBACK_AGENT_ID"), os.getenv("SARVAM_API_KEY")) if args.live else LOCAL
+    print(result)
+    if args.live and result == LOCAL:
+        raise SystemExit(1)
