@@ -32,7 +32,7 @@
 <summary>60-Second Judge Check</summary>
 <ol>
 <li>Run a sample in English or any of the 9 Indian languages with <strong>Run 2:07 AM Live Demo</strong>.</li>
-<li>Open <strong>What ran live</strong> and inspect Token Factory, Prism, Voice Agents, Content Studio, Cowork, Mayura and Bulbul step evidence, including token counts when Sarvam returns them.</li>
+<li>Open <strong>What ran live</strong> and check the run status. Wait for completion before saving a full receipt. A completed run can include offline or failed steps. Live rows show token counts when Sarvam returns them.</li>
 <li>Export the redacted <strong>Download receipt (.json)</strong> or the <strong>Download .md</strong> handoff.</li>
 </ol>
 </details>
@@ -54,6 +54,7 @@
 </details>
 <details class="run-receipt" id="receiptDetails">
 <summary>What ran live <strong id="receiptCount"></strong></summary>
+<p id="receiptStatus" role="status"></p>
 <ul id="receiptRows"></ul>
 <p>Live times add up provider responses per model and step. Other times measure app requests. A fallback can follow a live response.</p>
 <p id="receiptPrivacy"></p>

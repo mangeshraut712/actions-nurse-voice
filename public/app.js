@@ -1647,7 +1647,7 @@ function providerRows(response) {
             !Number.isSafeInteger(data?.count) || data.count < 1 ||
             !Number.isSafeInteger(data.ms) || data.ms < 0) return null;
         const tokenFactory = path === 'v2/systemone' || path === 'v2/chat/completions';
-        const provider = data.provider || (tokenFactory ? 'Sarvam Token Factory' :
+        const provider = (tokenFactory ? 'Sarvam Token Factory' :
           (path === 'voices' || path === 'voices/clone' ? 'Sarvam Content Studio' :
             (path === 'v2/agents' ? 'Sarvam Managed Agents' : 'Sarvam')));
         rows.push({
@@ -1677,12 +1677,24 @@ function startReceipt(signal) {
   render();
   const language = demoLang;
   const records = new Map();
+  let runStatus = 'running';
+  function setStatus(status) {
+    runStatus = status;
+    const summary = $('receiptStatus');
+    summary.dataset.status = status;
+    summary.textContent = {
+      running: 'Running · This download is partial. More steps may follow.',
+      stopped: 'Stopped · This receipt covers only the steps reached.',
+      completed: 'Completed · Check each step for live responses, cached results or fallbacks.'
+    }[status];
+  }
+  setStatus('running');
   $('downloadReceipt').onclick = () => {
-    const snapshot = {schema:'ci-readback/1', timestamp:new Date().toISOString(), language, confirmedResponses:count,
+    const snapshot = {schema:'ci-readback/1', timestamp:new Date().toISOString(), language, runStatus, confirmedResponses:count,
       steps:Array.from(records.values(), step => ({
         state:step.state, label:step.label ?? null, route:step.route ?? null,
         requestMs:step.requestMs ?? null, service:step.service ?? null, model:step.model ?? null,
-        endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null,
+        method:step.method ?? null, endpoint:step.endpoint ?? null, responses:step.responses ?? null, providerMs:step.providerMs ?? null,
         provider:step.provider ?? null, latency_ms:step.latency_ms ?? null,
         prompt_tokens:step.prompt_tokens ?? null, completion_tokens:step.completion_tokens ?? null,
         total_tokens:step.total_tokens ?? null
@@ -1703,7 +1715,7 @@ function startReceipt(signal) {
   row('Skipped', 'Microphone and dictation · text input', '—');
   row('Offline', 'Browser rules and reviewed briefing', '—');
   if (demoLang === 'en') row('Skipped', 'Briefing translation · English', '—');
-  return async (route, body) => {
+  async function requestStep(route, body) {
     const started = performance.now();
     const elapsed = () => Math.round(performance.now()-started);
     const pending = row('Pending', route, '…', {route});
@@ -1723,7 +1735,7 @@ function startReceipt(signal) {
           ? 'Voice Agents' : service;
         const method = item.method || 'POST';
         row('Live ×'+item.count, shown+' · '+item.name+' · '+method+' /'+item.path+' via '+route + (usage ? ' · '+usage : ''), item.ms+' ms',
-          {state:'Live', route, service:shown, model:item.name, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
+          {state:'Live', route, service:shown, model:item.name, method, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
            provider:item.provider, latency_ms:item.ms, prompt_tokens:item.prompt_tokens,
            completion_tokens:item.completion_tokens, total_tokens:item.total_tokens});
       }
@@ -1740,7 +1752,8 @@ function startReceipt(signal) {
       records.set(pending, {state, route, requestMs});
       throw error;
     }
-  };
+  }
+  return {requestStep, setStatus};
 }
 
 async function runPagerDemo() {
@@ -1749,14 +1762,16 @@ async function runPagerDemo() {
   const run = demoAbort = new AbortController();
   const signal = run.signal;
   let analysisSignal;
+  const {requestStep, setStatus} = startReceipt(signal);
   const stopDemo = () => {
+    // Playback and replay loading may still be awaiting a browser promise.
+    setStatus('stopped');
     run.abort();
     $('demoAudio').pause();
     $('demoPlay').disabled = true;
     $('pagerDemoBadge').textContent = 'stopped';
     notice('Pager demo stopped because the log changed.');
   };
-  const requestStep = startReceipt(signal);
   const button = $('runPagerDemo');
   button.disabled = true;
   const selectors = document.querySelectorAll('#demoLangs button, #languages button');
@@ -1988,6 +2003,7 @@ async function runPagerDemo() {
       } catch {}
       pulseProduct('cowork');
     }
+    signal.throwIfAborted();
     const evalScore = (evaled.value?.score != null && evaled.value?.total != null)
       ? evaled.value.score+'/'+evaled.value.total : 'unavailable';
     const headline = !live ? 'Offline replay demo complete'
@@ -2000,7 +2016,9 @@ async function runPagerDemo() {
     $('pagerDemoBadge').classList.toggle('live', badge === 'live');
     $('pagerDemoBadge').classList.toggle('offline', badge !== 'live');
     if (!played) $('pagerDemoNotice').textContent += ' Read the briefing if audio is unavailable for this language.';
+    setStatus('completed');
   } catch (error) {
+    setStatus('stopped');
     $('pagerDemoBadge').textContent = 'stopped';
     if (!signal.aborted) notice('The demo stopped early. The sample log and proposed patch are still available.');
   } finally {

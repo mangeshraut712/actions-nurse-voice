@@ -13,6 +13,9 @@ async function check(browser, width) {
   const scripts = (await (await page.request.get(base + '/copybook.json')).json()).scripts.python;
   await page.goto(base);
   await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
+  const studioAudio = await page.locator('#studioCloneAudio').boundingBox();
+  assert(studioAudio && studioAudio.width > 0 && studioAudio.x >= 0 &&
+    studioAudio.x + studioAudio.width <= width, 'Content Studio audio outside ' + width + 'px viewport');
   const languages = await page.locator('[data-demo-lang]').evaluateAll(nodes => nodes.map(node => node.dataset.demoLang));
   assert.equal(new Set(languages).size, 10);
   for (const lang of languages) {
