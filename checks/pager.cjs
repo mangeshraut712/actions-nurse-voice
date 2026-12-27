@@ -29,7 +29,7 @@ async function check(browser, width) {
   let speech;
   let speechId = 'bulbul:v4-flash';
   const headers = calls => ({'X-Readback-Calls': JSON.stringify(calls)});
-  const prismCalls = usage => ({'v2/systemone':{'sarvam-prism':{count:1,ms:15,...usage}}});
+  const prismCalls = usage => ({'v2/systemone':{'sarvam-prism':{count:1,ms:15,provider:'fixture-key',...usage}}});
   const chatCalls = usage => ({'v2/chat/completions':{'sarvam-105b-conversations':{count:1,ms:23,...usage}}});
   await page.route('**/api/status', r => r.fulfill({json:{...status, keyed:true, configured:true, speech_model:'bulbul:v4-flash'}}));
   await page.route('**/api/translate', r => r.fulfill({json:translation === null ? null : {translated_text:translation}}));
@@ -59,12 +59,13 @@ async function check(browser, width) {
       page.click('#downloadReceipt', {timeout:3000})
     ]);
     const data = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
-    assert.deepEqual(Object.keys(data).sort(), ['confirmedResponses','language','schema','steps','timestamp']);
+    assert.deepEqual(Object.keys(data).sort(), ['confirmedResponses','language','runStatus','schema','steps','timestamp']);
+    assert.equal(await page.getAttribute('#receiptStatus', 'data-status'), data.runStatus);
     assert.equal(data.schema, 'ci-readback/1');
     assert.equal(new Date(data.timestamp).toISOString(), data.timestamp);
     for (const step of data.steps) {
       assert.deepEqual(Object.keys(step).sort(), [
-        'completion_tokens','endpoint','label','latency_ms','model','prompt_tokens','provider',
+        'completion_tokens','endpoint','label','latency_ms','method','model','prompt_tokens','provider',
         'providerMs','requestMs','responses','route','service','state','total_tokens'
       ]);
       if (step.label !== null) {
@@ -74,7 +75,7 @@ async function check(browser, width) {
         assert.match(step.route, /^\/api\//);
       }
       if (step.state !== 'Live') {
-        for (const key of ['service','model','endpoint','responses','providerMs','provider','latency_ms','prompt_tokens','completion_tokens','total_tokens']) {
+        for (const key of ['service','model','method','endpoint','responses','providerMs','provider','latency_ms','prompt_tokens','completion_tokens','total_tokens']) {
           assert.equal(step[key], null);
         }
       }
@@ -114,10 +115,11 @@ async function check(browser, width) {
     assert.match(receipt, /153 tokens/);
     const snapshot = await receiptFile();
     assert.equal(snapshot.language, lang);
+    assert.equal(snapshot.runStatus, 'completed');
     assert.equal(snapshot.confirmedResponses, lang === 'en' ? 1 : 2);
     const prismRows = snapshot.steps.filter(x => x.model === 'sarvam-prism');
     assert.deepEqual(prismRows, [{state:'Live', label:null, requestMs:null, route:'/api/prism/diagnose', service:'Token Factory',
-      model:'sarvam-prism', endpoint:'/v2/systemone', responses:1, providerMs:15, provider:'Sarvam Token Factory',
+      model:'sarvam-prism', method:'POST', endpoint:'/v2/systemone', responses:1, providerMs:15, provider:'Sarvam Token Factory',
       latency_ms:15, prompt_tokens:153, completion_tokens:0, total_tokens:153}]);
     assert(!snapshot.steps.some(x => x.state === 'Pending'));
     assert.match(receipt, /Failed/);
@@ -188,6 +190,17 @@ async function check(browser, width) {
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
   assert(await page.isHidden('#jobTermNotice'));
+  // A list lookup does not synthesize a voice.
+  await page.route('**/api/voices', r => r.fulfill({
+    headers:headers({voices:{'content-studio':{count:1,ms:11}}}),
+    json:{mode:'live', voices:[]}
+  }), {times:1});
+  await page.click('#runPagerDemo');
+  await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  await page.click('#receiptDetails summary');
+  const lookup = (await receiptFile()).steps.find(step => step.endpoint === '/voices');
+  assert.equal(lookup.method, 'GET');
+  assert.equal(lookup.provider, 'Sarvam Content Studio');
   // Model a pending play() rejected by pause() during a log change.
   await page.evaluate(() => {
     const player = document.querySelector('#demoAudio');
@@ -201,8 +214,13 @@ async function check(browser, width) {
   });
   await page.click('#runPagerDemo');
   await page.waitForFunction(() => Object.hasOwn(document.querySelector('#demoAudio'), 'pause'));
+  await page.click('#receiptDetails summary');
+  const playing = await receiptFile();
+  assert.equal(playing.runStatus, 'running');
+  assert(!playing.steps.some(step => step.state === 'Pending'));
   await page.click('#edit');
   await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
+  assert.equal((await receiptFile()).runStatus, 'stopped');
   assert.match(await page.innerText('#pagerDemoNotice'), /stopped because the log changed/);
   assert(await page.isDisabled('#demoPlay'));
   await page.click('#edit');
@@ -220,6 +238,7 @@ async function check(browser, width) {
   try {
     await page.click('#receiptDetails summary');
     const waitingReceipt = await receiptFile();
+    assert.equal(waitingReceipt.runStatus, 'running');
     assert.equal(waitingReceipt.confirmedResponses, 0);
     assert.equal(waitingReceipt.steps.at(-1).state, 'Pending');
     assert.match(await page.innerText('#receiptRows'), /Pending\s+\/api\/analyze-document/);
@@ -231,6 +250,7 @@ async function check(browser, width) {
     await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled, null, {timeout:5000});
     assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
     const interrupted = await receiptFile();
+    assert.equal(interrupted.runStatus, 'stopped');
     assert.equal(interrupted.confirmedResponses, 0);
     assert.equal(interrupted.steps.at(-1).state, 'Stopped');
     assert(Number.isInteger(interrupted.steps.at(-1).requestMs));
