@@ -18,6 +18,13 @@ try{
  await p.waitForFunction(()=>document.querySelector('#answer').currentTime>.1);
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  }
+ for(const lang of ['bn','ta','te','gu','kn','ml','pa']){
+   await p.click('button[lang='+lang+']');
+   assert(await p.isVisible('#offlineNote'));
+   assert(await p.isHidden('#question') && await p.isHidden('#answer'));
+   assert(await p.isVisible('#a'));
+   assert.match(await p.innerText('#a'), /httpx/);
+ }
  assert.deepEqual(connections,[]);
  console.log(engine.name(),'offline clips passed');
  await p.goto('http://127.0.0.1:8787/');
