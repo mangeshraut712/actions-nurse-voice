@@ -38,11 +38,15 @@ async function check(browser, width) {
     assert.equal(state.text, scripts[lang]);
     assert(state.top >= 0 && state.bottom <= height, JSON.stringify({width, lang, bottom:state.bottom}));
   }
-  // The demo puts focus on its heading. Reach the receipt by Tab alone.
+  // The demo focuses #pagerDemo. Verify each stop before the receipt.
   const summary = page.locator('#receiptDetails summary');
-  for (let step = 0; step < 5 && !(await summary.evaluate(el => el === document.activeElement)); step++) {
+  for (const selector of ['#demoPlay:enabled', '#translationComparison summary']) {
+    const stop = page.locator(selector);
+    if (!await stop.isVisible()) continue;
     await page.keyboard.press('Tab');
+    assert(await stop.evaluate(el => el === document.activeElement), selector);
   }
+  await page.keyboard.press('Tab');
   assert(await summary.evaluate(el => el === document.activeElement), 'Receipt summary unreachable');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
@@ -50,7 +54,9 @@ async function check(browser, width) {
   assert(await receipt.evaluate(el => el === document.activeElement), 'Download unreachable');
   const contrast = await receipt.evaluate(button => {
     const luminance = rgb => {
-      const channels = rgb.match(/\d+/g).slice(0, 3).map(value => {
+      const match = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(rgb);
+      if (!match) throw new Error('Expected opaque RGB, got ' + rgb);
+      const channels = match.slice(1).map(value => {
         const c = Number(value) / 255;
         return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
       });
