@@ -74,7 +74,7 @@
 </section>
 <section id="pipeline" class="pipeline" aria-labelledby="pipelineTitle">
 <div class="row"><h2 id="pipelineTitle">Sarvam AI pipeline</h2><small id="pipelineMode">11 steps</small></div>
-<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Dictate is a CI Readback workflow built with Saaras. Voice Agents, Content Studio and Cowork call their named Sarvam APIs when a key is configured.</p>
+<p class="hint">सुनो · Listen, सोचो · Think, बोलो · Speak, भेजो · Ship. Select a step for its API details. Dictate is a CI Readback workflow built with Saaras. The voice loop combines speech and chat directly. Cowork can list Managed Agents. Neither step runs a hosted agent session.</p>
 <div class="pipeline-board">
 <svg id="pipelineEdges" class="pipeline-edges" viewBox="0 0 1000 280" preserveAspectRatio="none" aria-hidden="true">
 <path class="edge" d="M120 70 C 220 70, 220 70, 310 70"/>
@@ -265,7 +265,7 @@
 </section>
 <section id="cowork" aria-labelledby="coworkTitle">
 <div class="row"><h2 id="coworkTitle">Cowork</h2><button id="runCowork" type="button">Open Cowork workspace</button></div>
-<p class="hint">The CI Readback Cowork workflow turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. Live mode uses Sarvam 105B, Mayura Translate, and Cowork Managed Agents (GET /v2/agents). Offline mode uses the reviewed copybook.</p>
+<p class="hint">The CI Readback Cowork workflow turns the diagnosed CI failure into a collaborative incident workspace: assigned checklist, localized team handoff, and a shareable Markdown/JSON brief. 105B drafts the handoff and Mayura translates it. GET /v2/agents checks the inventory only. Offline mode uses the reviewed copybook.</p>
 <label for="coworkOwner">Incident owner</label>
 <input id="coworkOwner" type="text" maxlength="40" value="on-call" autocomplete="off">
 <label for="coworkSeverity">Severity</label>

@@ -1887,7 +1887,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         )
         workspace.update(managed_agents_status())
         if workspace.get("managed_agents_connected"):
-            workspace["notice"] = (workspace.get("notice") or "") + " Cowork (Managed Agents) listed deployed agents."
+            workspace["notice"] = (workspace.get("notice") or "") + " Managed Agents inventory checked. No agent session started."
         return workspace
     except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
         workspace["mode"] = "offline"
@@ -2037,11 +2037,13 @@ def status_payload():
                  "model": "saaras:v4"},
                 {"product": "Mayura / Sarvam Translate", "endpoint": "POST /translate", "model": "mayura:v1"},
                 {"product": "Document AI", "endpoint": "POST /doc-ai/v1/job/parse", "model": "sarvam-vision-v1"},
-                {"product": "Voice Agents", "endpoint": "POST /v2/chat/completions",
+                {"product": "Voice Agents", "operation": "custom_voice_loop", "hosted_session": False,
+                 "endpoint": "POST /v2/chat/completions",
                  "model": VOICE_AGENT_MODEL},
                 {"product": "Content Studio", "endpoint": "GET /voices and POST /voices/clone",
                  "model": CONTENT_STUDIO_LIST_MODEL, "models": [CONTENT_STUDIO_LIST_MODEL, CONTENT_STUDIO_CLONE_MODEL]},
-                {"product": "Cowork", "endpoint": "GET https://chat.sarvamclaw.sarvam.ai/v2/agents",
+                {"product": "Cowork", "operation": "list_agents", "hosted_session": False,
+                 "endpoint": "GET https://chat.sarvamclaw.sarvam.ai/v2/agents",
                  "model": MANAGED_AGENTS_MODEL,
                  "also_calls": ["POST /v2/chat/completions · sarvam-105b-conversations",
                                 "POST /translate · mayura:v1"]},

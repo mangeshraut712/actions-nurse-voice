@@ -190,6 +190,14 @@ async function check(browser, width) {
   assert.match(await pill('mayura'), /^fallback/);
   assert(await page.isHidden('#translationComparison'));
   assert(await page.isHidden('#jobTermNotice'));
+  // A direct chat turn and inventory lookup do not establish hosted sessions.
+  await page.route('**/api/voice-agent/turn', r => r.fulfill({
+    headers:headers(chatCalls({})), json:{mode:'live', answer:'Check the dependency'}
+  }), {times:1});
+  await page.route('**/api/cowork', r => r.fulfill({
+    headers:headers({'v2/agents':{'managed-agents':{count:1,ms:5}}}),
+    json:{mode:"offline", managed_agents_connected:true, managed_agents_count:0}
+  }), {times:1});
   // A list lookup does not synthesize a voice.
   await page.route('**/api/voices', r => r.fulfill({
     headers:headers({voices:{'content-studio':{count:1,ms:11}}}),
@@ -198,7 +206,11 @@ async function check(browser, width) {
   await page.click('#runPagerDemo');
   await page.waitForFunction(() => !document.querySelector('#runPagerDemo').disabled);
   await page.click('#receiptDetails summary');
-  const lookup = (await receiptFile()).steps.find(step => step.endpoint === '/voices');
+  const evidence = (await receiptFile()).steps;
+  assert.equal(evidence.find(x => x.route === '/api/voice-agent/turn').service, 'Token Factory');
+  assert.equal(evidence.find(x => x.endpoint === '/v2/agents').service, 'Managed Agents inventory');
+  assert.match(await pill('voice-agents'), /^105B loop/);
+  const lookup = evidence.find(step => step.endpoint === '/voices');
   assert.equal(lookup.method, 'GET');
   assert.equal(lookup.provider, 'Sarvam Content Studio');
   // Keep play() unsettled after pause to verify that stopping is synchronous.

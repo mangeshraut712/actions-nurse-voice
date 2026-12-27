@@ -1390,9 +1390,9 @@ const PIPELINE_PRODUCTS = {
   prism: {name:'Sarvam Prism', role:'Builds a structured remediation plan from the CI log and optional report.', model:'sarvam-prism · POST /v2/systemone for reviewer routing', endpoint:'POST /api/prism/diagnose'},
   mayura: {name:'Mayura', role:'Translates the briefing while restoring Latin identifiers such as httpx.', model:'mayura:v1 · POST /translate', endpoint:'POST /api/translate'},
   bulbul: {name:'Bulbul', role:'Speaks the briefing and incident readback.', model:'bulbul:v4-flash · POST /text-to-speech', endpoint:'POST /api/speak'},
-  'voice-agents': {name:'Voice Agents', role:'Hands-free loop: Saaras → Voice Agents (sarvam-105b-conversations) → Bulbul.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/voice-agent/turn'},
+  'voice-agents': {name:'Voice Agents', role:'Custom voice loop using Saaras, 105B and Bulbul. No Samvaad session.', model:'sarvam-105b-conversations · POST /v2/chat/completions', endpoint:'POST /api/voice-agent/turn'},
   'content-studio': {name:'Content Studio', role:'Lists saved Content Studio voices and can synthesize a cloned-voice readback.', model:'GET /voices · POST /voices/clone', endpoint:'GET /api/voices · POST /api/voice-clone'},
-  cowork: {name:'Cowork', role:'Opens a collaborative incident workspace and lists deployed Managed Agents.', model:'GET https://chat.sarvamclaw.sarvam.ai/v2/agents plus 105B and Mayura', endpoint:'POST /api/cowork'}
+  cowork: {name:'Cowork', role:'Opens a collaborative incident workspace and checks the Managed Agents inventory without starting a session.', model:'GET https://chat.sarvamclaw.sarvam.ai/v2/agents plus 105B and Mayura', endpoint:'POST /api/cowork'}
 };
 const PAGER_LOG = [
   '2026-12-25T02:07:14Z  on-call pager: CI failed on main',
@@ -1430,7 +1430,8 @@ function pulseProduct(id, latency, mode) {
   const node = pipelineNode(id);
   if (!node) return;
   node.classList.add('lit');
-  const resolved = mode || (live ? 'local' : 'offline');
+  const workflow = {'voice-agents':'105B loop', cowork:'handoff'}[id];
+  const resolved = workflow && mode === 'live' ? workflow : mode || (live ? 'local' : 'offline');
   const pillMode = resolved === 'live' ? 'live' : 'offline';
   setNodePill(id, latency != null ? resolved+' · '+Math.round(latency)+' ms' : resolved, pillMode);
   window.setTimeout(() => node.classList.remove('lit'), 900);
@@ -1621,7 +1622,7 @@ const RECEIPT_ENDPOINTS = new Map([
   ['text-to-speech', {service:'Sarvam', models:['bulbul:v4-flash', 'bulbul:v3', 'custom-tts']}],
   ['voices', {service:'Content Studio', models:['content-studio']}],
   ['voices/clone', {service:'Content Studio', models:['voice-clone']}],
-  ['v2/agents', {service:'Cowork', models:['managed-agents']}]
+  ['v2/agents', {service:'Managed Agents inventory', models:['managed-agents']}]
 ]);
 function tokenCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -1731,8 +1732,7 @@ function startReceipt(signal) {
         const {service} = RECEIPT_ENDPOINTS.get(item.path);
         count += item.count;
         const usage = usageLabel(item);
-        const shown = route === '/api/voice-agent/turn' && item.name === 'sarvam-105b-conversations'
-          ? 'Voice Agents' : service;
+        const shown = service;
         const method = item.method || 'POST';
         row('Live ×'+item.count, shown+' · '+item.name+' · '+method+' /'+item.path+' via '+route + (usage ? ' · '+usage : ''), item.ms+' ms',
           {state:'Live', route, service:shown, model:item.name, method, endpoint:'/'+item.path, responses:item.count, providerMs:item.ms,
