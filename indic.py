@@ -222,7 +222,10 @@ IMPORT_TOKEN = (
     r"(?i:(?<=\bno module named)|(?<=\bpython could not import)"
     r"|(?<=\bpython cannot import)|(?<=\bpython couldn't find the module))"
     r"[ \t]+(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
-    r"(?=[ \t]*(?:$|[\r\n,;:!?)]|\.(?:\s|$)))"
+    # A closing parenthesis is literal punctuation in a parenthesized error.
+    r"(?=[ \t]*"
+    r"(?:$|[\r\n,;:!?]|\)|\.(?!\S))"
+    r")"
 )
 HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern + r"|" + IMPORT_TOKEN)
 

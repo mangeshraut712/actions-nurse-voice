@@ -31,6 +31,16 @@ class TranslationImports(unittest.TestCase):
                     self.assertIn(name, result["preserved"])
                     self.assertEqual(result["translated_text"].count(name), 1)
 
+    def test_closing_parenthesis_is_punctuation_outside_the_name(self):
+        for name in ("pandas", "PIL.Image"):
+            with self.subTest(name=name):
+                text = f"(Python cannot import {name})"
+                parts, held = split_translate_tokens(text)
+                self.assertEqual(held, [name])
+                self.assertEqual(parts, [
+                    ("text", "(Python cannot import "), ("id", name), ("text", ")")
+                ])
+
     def test_context_and_punctuation(self):
         for text, expected in (
             ("Python could not import pandas. No module named rich.", ["pandas", "rich"]),
