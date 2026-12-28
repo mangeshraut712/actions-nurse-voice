@@ -1,0 +1,47 @@
+"""Regression tests for bare Python module names in translated CI prose."""
+import json
+import unittest
+from unittest.mock import patch
+
+import server
+from indic import split_translate_tokens
+
+
+class TranslationImports(unittest.TestCase):
+    def test_unquoted_imports_stay_local_across_nine_languages(self):
+        for source, name in (
+            ("Python could not import pandas.", "pandas"),
+            ("Python cannot import rich.", "rich"),
+            ("Python couldn't find the module requests.", "requests"),
+            ("ModuleNotFoundError: No module named numpy", "numpy"),
+            ("No module named PIL.Image", "PIL.Image"),
+            ("Python could not import _sqlite3.", "_sqlite3"),
+        ):
+            for lang in server.LANGUAGE_CODES:
+                if lang == "en":
+                    continue
+                with self.subTest(source=source, lang=lang):
+                    with patch("server.request_json", return_value={
+                        "translated_text": "EXAMPLE", "source_language_code": "en-IN"
+                    }) as mock:
+                        result = server.translate_text(source, "en", lang)
+                    self.assertTrue(mock.called)
+                    for call in mock.call_args_list:
+                        self.assertNotIn(name, json.loads(call.args[1])["input"])
+                    self.assertIn(name, result["preserved"])
+                    self.assertEqual(result["translated_text"].count(name), 1)
+
+    def test_context_and_punctuation(self):
+        for text, expected in (
+            ("Python could not import pandas. No module named rich.", ["pandas", "rich"]),
+            ("no module named\t  PIL.Image.", ["PIL.Image"]),
+            ("No module named 'pandas'", ["'pandas'"]),
+            ("Python could not import pandas/tools.py.", ["pandas/tools.py."]),
+            ("Please import data. The pandas look rich.", []),
+            ("Our team cannot import files today.", []),
+            ("No module named [REDACTED]", ["[REDACTED]"]),
+        ):
+            with self.subTest(text=text):
+                parts, held = split_translate_tokens(text)
+                self.assertEqual(held, expected)
+                self.assertEqual("".join(value for _, value in parts), text)

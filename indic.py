@@ -214,7 +214,15 @@ PLACEHOLDER_LEAK = re.compile(
 )
 
 REDACTION_MARKER = re.compile(r"\[(?:REDACTED|redacted)\]")
-HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern)
+# Limit bare words such as "rich" to explicit Python diagnostics. Match the
+# separating space but keep it in the prose so the original spacing survives.
+IMPORT_TOKEN = (
+    r"(?i:(?<=\bno module named)|(?<=\bpython could not import)"
+    r"|(?<=\bpython cannot import)|(?<=\bpython couldn't find the module))"
+    r"[ \t]+(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+    r"(?=$|[\s,;:!?)]|\.(?:\s|$))"
+)
+HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern + r"|" + IMPORT_TOKEN)
 
 
 def protect_tokens(text):
@@ -242,9 +250,10 @@ def _split_held(text, pattern):
     held = []
     last = 0
     for match in pattern.finditer(text):
-        if match.start() > last:
-            parts.append(("text", text[last:match.start()]))
-        token = match.group(0)
+        start = match.start(match.lastgroup or 0)
+        if start > last:
+            parts.append(("text", text[last:start]))
+        token = match.group(match.lastgroup or 0)
         held.append(token)
         parts.append(("id", token))
         last = match.end()
