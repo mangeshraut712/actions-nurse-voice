@@ -35,37 +35,44 @@ async function checkReset(browser, width) {
   assert.equal(await p.inputValue('#prismPlan'), '');
   assert.match(await p.textContent('#prismNotice'), /Model changed/);
   await plan();
-  await p.evaluate(async () => {
-    const original = window.fetch;
-    try {
-      live = true;
-      window.fetch = async () => { throw new Error('simulated outage'); };
-      await $('runPrism').onclick();
-    } finally { window.fetch = original; live = false; }
-  });
-  assert.equal(await p.inputValue('#prismPlan'), '');
-  assert.match(await p.textContent('#prismNotice'), /Could not build/);
   await sample('python');
   await sample('unknown');
   const next = await plan();
   assert.equal(next.kind,'unknown');
   assert.doesNotMatch(JSON.stringify(next),/httpx|pandas|numpy/);
-  const state = await p.evaluate(async () => {
-    const original = window.fetch;
-    let release;
-    window.fetch = () => new Promise(resolve => {release = resolve});
-    live = true;
-    const pending = $('runPrism').onclick();
-    $('prismReport').value = 'new observation';
-    $('prismReport').dispatchEvent(new Event('input'));
-    release(Response.json({kind:'python', evidence_line:'obsolete'}));
-    await pending;
-    window.fetch = original;
-    live = false;
-    return [$('prismPlan').value, $('prismNotice').textContent];
+  // Exercise the configured path through boot, without contacting a provider.
+  await p.route('http://localhost/api/status', route => route.fulfill({json:{live:true,keyed:true}}));
+  const scripts = JSON.parse(fs.readFileSync('public/copybook.json')).scripts.python;
+  await p.route('http://localhost/api/diagnose', route => route.fulfill({json:{kind:'python',line:1,scripts}}));
+  await p.reload();
+  await p.waitForFunction(() => document.getElementById('script').textContent.length > 0);
+  await p.locator('#modeBadge.live').waitFor({state:'attached'});
+  const endpoint = 'http://localhost/api/prism/diagnose';
+  let calls = 0;
+  let release;
+  const hold = new Promise(resolve => {release = resolve});
+  await p.route(endpoint, async route => {
+    calls++;
+    if (calls === 2) return route.abort();
+    if (calls === 3) await hold;
+    await route.fulfill({json:{kind:'python', evidence_line:'mock response'}});
   });
-  assert.equal(state[0], '');
-  assert.match(state[1], /Report changed/);
+  const run = p.locator('#runPrism');
+  const output = p.locator('#prismPlan');
+  await run.press('Enter');
+  await p.waitForFunction(() => document.getElementById('prismPlan').value.includes('mock response'));
+  await run.press('Enter');
+  await p.locator('#prismNotice').filter({hasText:'Could not build'}).waitFor({state:'attached'});
+  assert.equal(await output.inputValue(), '');
+  const request = p.waitForRequest(endpoint);
+  const pending = run.evaluate(button => button.onclick());
+  assert.equal((await request).method(), 'POST');
+  await report.fill('new observation');
+  release();
+  await pending;
+  assert.equal(calls, 3);
+  assert.equal(await output.inputValue(), '');
+  assert.match(await p.textContent('#prismNotice'), /Report changed/);
   assert.deepEqual(errors,[]);
   console.log(width,'report retained across language change, isolated across incidents');
   await p.close();
