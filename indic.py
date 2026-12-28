@@ -216,11 +216,13 @@ PLACEHOLDER_LEAK = re.compile(
 REDACTION_MARKER = re.compile(r"\[(?:REDACTED|redacted)\]")
 # Limit bare words such as "rich" to explicit Python diagnostics. Match the
 # separating space but keep it in the prose so the original spacing survives.
+# Require a clause boundary to avoid treating "the" in "cannot import the
+# required library" or "name" in "cannot import name 'x'" as a package.
 IMPORT_TOKEN = (
     r"(?i:(?<=\bno module named)|(?<=\bpython could not import)"
     r"|(?<=\bpython cannot import)|(?<=\bpython couldn't find the module))"
     r"[ \t]+(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
-    r"(?=$|[\s,;:!?)]|\.(?:\s|$))"
+    r"(?=[ \t]*(?:$|[\r\n,;:!?)]|\.(?:\s|$)))"
 )
 HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern + r"|" + IMPORT_TOKEN)
 

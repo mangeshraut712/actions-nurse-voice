@@ -39,6 +39,12 @@ class TranslationImports(unittest.TestCase):
             ("Python could not import pandas/tools.py.", ["pandas/tools.py."]),
             ("Please import data. The pandas look rich.", []),
             ("Our team cannot import files today.", []),
+            ("Python cannot import the required library.", []),
+            ("Python could not import data from disk.", []),
+            ("Python couldn't find the module on the highlighted line.", []),
+            ("Python cannot import name 'ABC' from foo.", ["'ABC'"]),
+            ("No module named pandas  \nNext line", ["pandas"]),
+            ("Python could not import rich, so tests failed.", ["rich"]),
             ("No module named [REDACTED]", ["[REDACTED]"]),
         ):
             with self.subTest(text=text):
