@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>CI Readback · Offline receipt reader</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ee;color:#142f33;font:17px/1.52 system-ui,sans-serif}
+main{max-width:48rem;margin:auto;padding:clamp(1rem,4vw,2.5rem);overflow-wrap:anywhere}
+header{border-bottom:1px solid #b2c1bc;padding-bottom:1rem;color:#006157;font-weight:650}
+h1,h2{line-height:1.1;letter-spacing:-.035em;margin-bottom:.7rem}
+h1{font-size:clamp(2rem,6vw,3.2rem)}
+p{margin:.5rem 0 1rem}
+button{min-height:44px;font:inherit;font-weight:650;cursor:pointer;border:1px solid #116358;
+ background:#116358;color:white;border-radius:2rem;padding:.5rem 1rem;margin:0 .3rem .4rem 0}
+button+button{color:#116358;background:transparent}
+button:focus-visible{outline:3px solid #aa5600;outline-offset:3px}
+#summary{background:#102f36;color:white;padding:1.1rem 1.3rem;border-radius:1rem}
+h2{margin-top:0;color:#d4fc97}
+#summary p:last-child{margin:0}
+ol{list-style:none;padding:0;border-top:1px solid #b2c1bc}
+li{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:1rem;padding:.8rem 0;border-bottom:1px solid #b2c1bc}
+small{display:block;flex-basis:100%;color:#395357}
+li[data-state=Live] strong{color:#006157}
+li:is([data-state=Failed],[data-state=Unverified]) strong,[role=alert]{color:#913717}
+</style>
+<main>
+<header>CI Readback　/　Offline review</header>
+<h1>What ran live?</h1>
+<p>In the 2:07 AM demo, open <b>What ran live</b> and download the JSON receipt. Open it here to check which steps recorded provider responses. The file stays in your browser.</p>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="choose">Open receipt</button>
+<button id="clear" hidden>Clear</button>
+<small>Current ci-readback/1 exports · up to 128 KiB</small>
+<p role="alert" id="error"></p>
+<div role="status" id="summary" hidden></div>
+<ol id="rows" aria-label="Recorded steps"></ol>
+<p><b>How to read the count</b></p>
+<p>Only Live rows contribute. One step can receive several responses. A cached clip adds zero. Listing voices or agents does not establish that anyone spoke.</p>
+<p>This reader checks the response total in a user-supplied file. It cannot authenticate the file, confirm billing or assess the quality of the answer.</p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const languages = new Map(Object.entries({
+  en:'English', hi:'Hindi', mr:'Marathi', bn:'Bengali', ta:'Tamil',
+  te:'Telugu', gu:'Gujarati', kn:'Kannada', ml:'Malayalam', pa:'Punjabi'
+}));
+const routes = new Map(Object.entries({
+  '/api/analyze-document':'Document analysis', '/api/prism/diagnose':'Prism routing',
+  '/api/ask':'Follow-up question', '/api/translate':'Briefing translation',
+  '/api/speak':'Briefing audio', '/api/voice-agent/turn':'Agent turn',
+  '/api/content-studio/brief':'Studio brief', '/api/voices':'Voice inventory',
+  '/api/cowork':'Cowork handoff'
+}));
+const labels = new Map([
+  ['Microphone and dictation · text input','Skipped'],
+  ['Browser rules and reviewed briefing','Offline'],
+  ['Briefing translation · English','Skipped']
+]);
+const endpoints = new Map([
+  ['/translate','Translation'], ['/text-to-speech','Speech synthesis'],
+  ['/v2/systemone','Prism'], ['/v2/chat/completions','Chat completion'],
+  ['/voices','Voice inventory'], ['/voices/clone','Voice cloning'],
+  ['/v2/agents','Agent inventory']
+]);
+const runs = new Map([
+  ['completed','Completed · Check for failed, cached and offline steps below.'],
+  ['running','Running · Partial snapshot. Download again after the run finishes.'],
+  ['stopped','Stopped · Only the steps reached before stopping are included.']
+]);
+const providerFields = ['service','model','method','endpoint','responses','providerMs',
+  'provider','latency_ms','prompt_tokens','completion_tokens','total_tokens'];
+const integer = value => Number.isSafeInteger(value) && value >= 0;
+function check(valid) {
+  if (!valid) throw new Error('Unsupported receipt');
+}
+function fields(obj, keys) {
+  check(obj && typeof obj === 'object' && !Array.isArray(obj) &&
+    Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k)));
+}
+// Render only fixed captions, recognized values and validated numbers. Never echo arbitrary file text.
+function read(data) {
+  fields(data, ['schema','runStatus','language','timestamp','confirmedResponses','steps']);
+  const {schema,runStatus,language,timestamp,confirmedResponses,steps} = data;
+  check(schema === 'ci-readback/1' && runs.has(runStatus) && languages.has(language));
+  check(typeof timestamp === 'string' && new Date(timestamp).toISOString() === timestamp);
+  check(integer(confirmedResponses) && Array.isArray(steps) && steps.length >= 2 && steps.length <= 200);
+  const required = [...labels.keys()].slice(0, language === 'en' ? 3 : 2);
+  check(required.every((text,i) => steps[i]?.label === text));
+  let total = 0;
+  const rows = steps.map((step,i) => {
+    fields(step, ['state','label','route','requestMs',...providerFields]);
+    const {state,label,route,responses,providerMs,endpoint,requestMs} = step;
+    const local = i < required.length;
+    check(local ? route === null && labels.get(label) === state : label === null && routes.has(route));
+    let detail = '';
+    if (state === 'Live') {
+      check(integer(responses) && responses > 0 && integer(providerMs) && step.latency_ms === providerMs);
+      check(requestMs === null && endpoints.has(endpoint));
+      check(['service','model','provider'].every(key => typeof step[key] === 'string' && step[key].length > 0));
+      check(step.method === (['/v2/agents','/voices'].includes(endpoint) ? 'GET' : 'POST'));
+      check([step.prompt_tokens,step.completion_tokens,step.total_tokens].every(t => t === null || integer(t)));
+      total += responses;
+      check(integer(total));
+      detail = endpoints.get(endpoint) + ' · ' + endpoint + ' · ' + providerMs + ' ms provider time';
+    } else {
+      check(providerFields.every(key => step[key] === null));
+      if (!local) {
+        check(['Pending','Stopped','Failed','Unverified','Offline','Cached'].includes(state));
+        check(state !== 'Cached' || route === '/api/speak');
+        check(state !== 'Pending' || (runStatus !== 'completed' && i === steps.length-1));
+        check(state !== 'Stopped' || runStatus === 'stopped');
+      }
+      check(local || state === 'Pending' ? requestMs === null : integer(requestMs));
+      if (requestMs !== null) detail = requestMs + ' ms request time';
+    }
+    return {title:local ? label : routes.get(route), state, responses, detail};
+  });
+  return {total, matches:total === confirmedResponses, rows};
+}
+function element(tag,text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+function display(data) {
+  const {total,matches,rows} = read(data);
+  if (!matches) {
+    $('error').textContent = 'Count mismatch. Live rows add up to ' + total +
+      ' but the receipt reports ' + data.confirmedResponses + '. Download a fresh copy.';
+    return;
+  }
+  $('summary').append(element('h2', total + ' recorded live response' + (total === 1 ? '' : 's')),
+    element('p', runs.get(data.runStatus)),
+    element('p', languages.get(data.language) + ' · Exported ' + data.timestamp.replace('T',' ').replace('Z',' UTC')));
+  $('summary').hidden = false;
+  for (const {title,state,responses,detail} of rows) {
+    const row = element('li','');
+    row.dataset.state = state;
+    row.append(element('span',title),element('strong',responses ? 'Live ×' + responses : state));
+    if (detail) row.append(element('small',detail));
+    $('rows').append(row);
+  }
+}
+let generation = 0;
+function reset() {
+  generation++;
+  $('summary').hidden = $('clear').hidden = true;
+  for (const id of ['summary','rows','error']) $(id).replaceChildren();
+  $('file').value = '';
+}
+$('choose').onclick = () => $('file').click();
+$('clear').onclick = () => { reset(); $('choose').focus(); };
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  reset();
+  if (!file) return;
+  const current = generation;
+  $('clear').hidden = false;
+  try {
+    check(file.size <= 128 * 1024);
+    const text = await file.text();
+    if (current === generation) display(JSON.parse(text));
+  } catch {
+    if (current === generation) $('error').textContent = 'Cannot read this file. Choose a current CI Readback JSON receipt up to 128 KiB.';
+  }
+};
+</script>
+</html>
