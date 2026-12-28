@@ -41,11 +41,25 @@ class TranslationImports(unittest.TestCase):
                     ("text", "(Python cannot import "), ("id", name), ("text", ")")
                 ])
 
+    def test_translator_cannot_join_a_module_to_the_next_sentence(self):
+        for separator in (". ", ", ", "; ", "): ", "! ", "? "):
+            with self.subTest(separator=separator):
+                text = f"Python cannot import numpy{separator}Python could not import requests."
+                with patch("server.request_json", return_value={
+                    "translated_text": "DEMO", "source_language_code": "en-IN"
+                }) as mock:
+                    result = server.translate_text(text, "en", "hi")
+                self.assertEqual(result["translated_text"], f"DEMO numpy{separator}DEMO requests.")
+                self.assertEqual(result["preserved"], ["numpy", "requests"])
+                self.assertEqual([json.loads(call.args[1])["input"] for call in mock.call_args_list],
+                                 ["Python cannot import", "Python could not import"])
+
     def test_context_and_punctuation(self):
         for text, expected in (
             ("Python could not import pandas. No module named rich.", ["pandas", "rich"]),
             ("no module named\t  PIL.Image.", ["PIL.Image"]),
             ("No module named 'pandas'", ["'pandas'"]),
+            ("Python cannot import numpy)./tests/file.py", ["numpy", "./tests/file.py"]),
             ("Python could not import pandas/tools.py.", ["pandas/tools.py."]),
             ("Please import data. The pandas look rich.", []),
             ("Our team cannot import files today.", []),
