@@ -255,11 +255,13 @@ async function check(browser, width) {
   await page.click('#edit');
   await page.waitForFunction(() => document.querySelector('#script').textContent.includes('httpx'));
   // A new log must stop the demo even while its first request is pending.
+  let finishLate;
+  const lateFinished = new Promise(resolve => { finishLate = resolve; });
   let releasePending;
   const pending = new Promise(resolve => { releasePending = resolve; });
   await page.route('**/api/analyze-document', async route => {
     await pending;
-    await route.abort();
+    try { await route.abort(); } finally { finishLate(); }
   }, {times:1});
   const started = page.waitForRequest(req => req.url().endsWith('/api/analyze-document'));
   await page.click('#runPagerDemo');
@@ -290,6 +292,12 @@ async function check(browser, width) {
     assert.equal(await page.isDisabled('[data-demo-lang="hi"]'), false);
     assert.doesNotMatch(await page.innerText('#script'), /httpx/);
   } finally { releasePending(); }
+  // A delayed failure from the old demo must never restore the pager sample.
+  await lateFinished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.match(await page.innerText('#log .hit'), /pandas/);
+  assert.equal(await page.innerText('#pagerDemoBadge'), 'stopped');
+  assert.doesNotMatch(await page.innerText('#script'), /httpx/);
   for (const online of [true, false]) {
     if (!online) {
       await page.route('**/api/status', r => r.fulfill({json:{...status, live:false}}));
