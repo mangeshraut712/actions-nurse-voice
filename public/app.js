@@ -1067,8 +1067,7 @@ function clearCoworkExport() {
 }
 function diagnosisHandoffMarkdown() {
   if (coworkExport && coworkExport.log === currentLog && coworkExport.lang === lang && coworkExport.markdown) {
-    const extra = result?.additional ? '\n\n'+result.additional : '';
-    return redactHandoff(coworkExport.markdown + extra);
+    return redactHandoff(coworkExport.markdown);
   }
   if (!result) return '';
   const lines = currentLog.split(LINE_SPLIT);
@@ -1445,9 +1444,12 @@ function renderCowork(data) {
   }));
   $('coworkHandoff').value = data.handoff_summary || '';
   $('coworkHandoff').lang = data.lang || lang;
-  $('coworkMarkdown').value = data.markdown || '';
+  // Use one brief for the preview, clipboard and both Markdown downloads.
+  const markdown = data.markdown && result?.additional
+    ? data.markdown + '\n\n' + result.additional : data.markdown || '';
+  $('coworkMarkdown').value = markdown;
   $('coworkJson').value = JSON.stringify(data.brief || data, null, 2);
-  coworkExport = {log: currentLog, lang: data.lang || lang, markdown: data.markdown || ''};
+  coworkExport = {log: currentLog, lang: data.lang || lang, markdown};
   coworkFile = data.filename || coworkFile;
   $('copyCoworkMarkdown').disabled = !$('coworkMarkdown').value;
   $('copyCoworkJson').disabled = !$('coworkJson').value;
