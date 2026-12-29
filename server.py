@@ -896,6 +896,12 @@ def _ensure_held_tokens(text, held):
 
 def translate_text(text, source, target, model="mayura:v1",
                   total_timeout=None, segment_timeout=None):
+    result, _ = _translate_with_usage(text, source, target, model, total_timeout, segment_timeout)
+    return result
+
+
+def _translate_with_usage(text, source, target, model, total_timeout=None, segment_timeout=None):
+    """Keep provider evidence separate from the public translation response."""
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
         raise ValueError
     if model not in ("mayura:v1", "sarvam-translate:v1"):
@@ -905,7 +911,7 @@ def translate_text(text, source, target, model="mayura:v1",
     cleaned = redact_secrets(text.strip())
     if source_code == target_code:
         return {"translated_text": cleaned, "source_language_code": source_code,
-                "target_language_code": target_code, "model": model}
+                "target_language_code": target_code, "model": model}, False
     parts, held = split_translate_tokens(cleaned)
     live_segments = [chunk for kind, chunk in parts if kind == "text" and _needs_conversion(chunk)]
     if len(live_segments) > MAX_TRANSLATE_PROSE_SEGMENTS:
@@ -914,11 +920,11 @@ def translate_text(text, source, target, model="mayura:v1",
     started = time.monotonic()
     budget = TRANSLATE_TOTAL_TIMEOUT if total_timeout is None else float(total_timeout)
     per_segment = LIVE_SEGMENT_TIMEOUT if segment_timeout is None else float(segment_timeout)
+    translated_segments = 0
     if not live_segments:
         restored = cleaned
     else:
         converted_parts = []
-        translated_segments = 0
         failed_segments = 0
         for kind, chunk in parts:
             if kind == "id" or not _needs_conversion(chunk):
@@ -958,7 +964,7 @@ def translate_text(text, source, target, model="mayura:v1",
         raise VoiceError("translate")
     identifiers = [token for token in held if not token.startswith("[")]
     return {"translated_text": restored, "source_language_code": source_seen or source_code,
-            "target_language_code": target_code, "model": model, "preserved": identifiers}
+            "target_language_code": target_code, "model": model, "preserved": identifiers}, translated_segments > 0
 
 
 def speech_translate(audio, ext):
@@ -1685,12 +1691,13 @@ def parse_cowork_json(text):
 
 
 def localize_cowork_text(text, lang, remaining=None):
+    """Return text and translation status. None means no prose needed translation."""
     if lang == "en" or not isinstance(text, str) or not text.strip():
         return text, False
     original = text.strip()
     budget = COWORK_TOTAL_TIMEOUT if remaining is None else max(1.0, float(remaining))
     try:
-        translated = translate_text(
+        translated, used = _translate_with_usage(
             original[:1000], "en", lang, "mayura:v1",
             total_timeout=budget,
             segment_timeout=min(COWORK_SEGMENT_TIMEOUT, budget),
@@ -1698,7 +1705,7 @@ def localize_cowork_text(text, lang, remaining=None):
         localized = translated.get("translated_text") if isinstance(translated, dict) else None
         if not isinstance(localized, str) or not localized.strip() or placeholder_leaked(localized):
             return original, False
-        return localized, True
+        return localized, True if used else None
     except (VoiceError, TypeError, KeyError, IndexError, ValueError, AttributeError):
         return original, False
 
@@ -1825,6 +1832,7 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         reject_sample_leak(variant, parsed)
         handoff = parsed["handoff_summary"]
         escalation = parsed.get("escalation_notes") or workspace["escalation_notes"]
+        handoff_ok = False
         mayura_used = False
         mayura_live = False
         escalation_ok = False
@@ -1833,8 +1841,8 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
             handoff, handoff_ok = localize_cowork_text(handoff, lang, remaining if remaining > 0 else 1.0)
             remaining = COWORK_TOTAL_TIMEOUT - (time.monotonic() - started)
             escalation, escalation_ok = localize_cowork_text(escalation, lang, remaining if remaining > 0 else 1.0)
-            mayura_used = handoff_ok
-            mayura_live = handoff_ok or escalation_ok
+            mayura_used = bool(handoff_ok)
+            mayura_live = bool(handoff_ok or escalation_ok)
         reject_sample_leak(variant, [handoff, escalation])
         workspace["handoff_summary"] = handoff
         workspace["escalation_notes"] = escalation
@@ -1866,6 +1874,17 @@ def cowork_incident(log, lang, owner=None, severity="medium", collaborators=None
         workspace["mayura_live"] = mayura_live
         if lang != "en" and mayura_used:
             workspace["notice"] = "Cowork used Sarvam 105B and Mayura Translate for the team handoff."
+        elif lang != "en" and handoff_ok is None and escalation_ok:
+            workspace["notice"] = (
+                "Cowork kept technical identifiers unchanged. Mayura Translate localized the escalation notes."
+            )
+        elif lang != "en" and handoff_ok is None and escalation_ok is None:
+            workspace["notice"] = "Cowork used Sarvam 105B. The fields contained no prose to translate."
+        elif lang != "en" and handoff_ok is None:
+            workspace["notice"] = (
+                "Cowork kept technical identifiers unchanged. Translation failed for the escalation notes, "
+                "so the original notes were kept."
+            )
         elif lang != "en" and escalation_ok:
             workspace["notice"] = (
                 "Cowork used Sarvam 105B for the team handoff. The team handoff fell back to English; "
