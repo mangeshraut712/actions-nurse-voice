@@ -1,0 +1,84 @@
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+async function checkReset(browser, width) {
+  const p = await browser.newPage({viewport:{width,height:800}, reducedMotion:'reduce'});
+  const errors = [];
+  p.on('pageerror', e => errors.push(e.message));
+  await p.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const name = url.pathname.slice(1) || 'index.html';
+    if (url.origin === 'http://localhost' && /^[a-zA-Z0-9._-]+$/.test(name) && fs.existsSync('public/'+name)) {
+      return route.fulfill({path:'public/'+name});
+    }
+    return route.abort();
+  });
+  await p.goto('http://localhost/');
+  p.setDefaultTimeout(8000);
+  await p.waitForFunction(()=>document.getElementById("script").textContent.length>0);
+  const sample = kind => p.locator('[data-sample="'+kind+'"]').press('Enter');
+  const report = p.locator('#prismReport');
+  const plan = async () => {
+    await p.locator('#runPrism').press('Enter');
+    return JSON.parse(await p.inputValue('#prismPlan'));
+  };
+  await sample('unknown');
+  await report.fill("ModuleNotFoundError: No module named 'pandas'");
+  assert.equal((await plan()).kind, 'python');
+  await p.locator('#languages button[lang="hi"]').press('Enter');
+  assert.match((await plan()).evidence_line, /pandas/);
+  await report.fill("ModuleNotFoundError: No module named 'numpy'");
+  assert.equal(await p.inputValue('#prismPlan'), '');
+  assert.match((await plan()).evidence_line, /numpy/);
+  await p.selectOption('#prismFactoryModel','glm5.3');
+  assert.equal(await p.inputValue('#prismPlan'), '');
+  assert.match(await p.textContent('#prismNotice'), /Model changed/);
+  await plan();
+  await sample('python');
+  await sample('unknown');
+  const next = await plan();
+  assert.equal(next.kind,'unknown');
+  assert.doesNotMatch(JSON.stringify(next),/httpx|pandas|numpy/);
+  // Exercise the configured path through boot, without contacting a provider.
+  await p.route('http://localhost/api/status', route => route.fulfill({json:{live:true,keyed:true}}));
+  const scripts = JSON.parse(fs.readFileSync('public/copybook.json')).scripts.python;
+  await p.route('http://localhost/api/diagnose', route => route.fulfill({json:{kind:'python',line:1,scripts}}));
+  await p.reload();
+  await p.waitForFunction(() => document.getElementById('script').textContent.length > 0);
+  await p.locator('#modeBadge.live').waitFor({state:'attached'});
+  const endpoint = 'http://localhost/api/prism/diagnose';
+  let calls = 0;
+  let release;
+  const hold = new Promise(resolve => {release = resolve});
+  await p.route(endpoint, async route => {
+    calls++;
+    if (calls === 2) return route.abort();
+    if (calls === 3) await hold;
+    await route.fulfill({json:{kind:'python', evidence_line:'mock response'}});
+  });
+  const run = p.locator('#runPrism');
+  const output = p.locator('#prismPlan');
+  await run.press('Enter');
+  await p.waitForFunction(() => document.getElementById('prismPlan').value.includes('mock response'));
+  await run.press('Enter');
+  await p.locator('#prismNotice').filter({hasText:'Could not build'}).waitFor({state:'attached'});
+  assert.equal(await output.inputValue(), '');
+  const request = p.waitForRequest(endpoint);
+  const pending = run.evaluate(button => button.onclick());
+  assert.equal((await request).method(), 'POST');
+  await report.fill('new observation');
+  release();
+  await pending;
+  assert.equal(calls, 3);
+  assert.equal(await output.inputValue(), '');
+  assert.match(await p.textContent('#prismNotice'), /Report changed/);
+  assert.deepEqual(errors,[]);
+  console.log(width,'report retained across language change, isolated across incidents');
+  await p.close();
+}
+(async()=>{
+  const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL});
+  try { for(const width of [320,1366]) await checkReset(browser,width); }
+  finally { await browser.close(); }
+})();

@@ -126,9 +126,12 @@ function applyUi() {
   $('run').textContent = labels.analyze;
   document.documentElement.lang = lang;
 }
+let prismRevision = 0;
 function reset(options) {
   clearAgentTurn(options);
   if (!result) currentLog = '';
+  $('prismReport').disabled = !result;
+  if (!result) $('prismReport').value = '';
   $('prismPlan').value = '';
   $('prismNotice').textContent = '';
   $('dictateNotice').textContent = '';
@@ -187,6 +190,8 @@ function briefingFor(kind, evidence) {
   return {speechKind:kind, scripts:copy.scripts[kind], commands:COMMANDS[kind]};
 }
 function renderLog(log, data, options) {
+  // Direct uploads and pager samples may bypass the empty editor.
+  $('prismReport').value = '';
   const briefing = briefingFor(data.kind, log.split(LINE_SPLIT)[data.line-1]);
   result = {...data, speechKind:briefing.speechKind, scripts:briefing.scripts};
   currentLog = log;
@@ -1286,18 +1291,28 @@ $('downloadStudioAudio').onclick = () => {
   link.href = url; link.download = studioFile.replace(/\.md$/, '.wav'); link.click();
   URL.revokeObjectURL(url);
 };
+function invalidatePrismPlan(field) {
+  prismRevision++;
+  $('prismPlan').value = '';
+  $('prismNotice').textContent = field + ' changed. Run Prism again to update the plan.';
+}
+$('prismReport').oninput = () => invalidatePrismPlan('Report');
+$('prismFactoryModel').onchange = () => invalidatePrismPlan('Model');
 $('runPrism').onclick = async () => {
   const requestVersion = version;
+  const revision = ++prismRevision;
+  $('prismPlan').value = '';
+  $('prismNotice').textContent = 'Building remediation plan…';
   if (!currentLog.trim()) return $('prismNotice').textContent = 'Analyze a log first.';
   try {
     const data = live
       ? await (await post('/api/prism/diagnose',{log: currentLog, report: $('prismReport').value, lang, model: $('prismFactoryModel')?.value || 'gemma4'})).json()
       : localPrism(currentLog, $('prismReport').value);
-    if (requestVersion !== version) return;
+    if (requestVersion !== version || revision !== prismRevision) return;
     $('prismPlan').value = JSON.stringify(data, null, 2);
     showPrismEvidence(data);
   } catch {
-    if (requestVersion !== version) return;
+    if (requestVersion !== version || revision !== prismRevision) return;
     $('prismNotice').textContent = 'Could not build the remediation plan.';
   }
 };
@@ -1882,6 +1897,7 @@ async function runPagerDemo() {
     notice('Using a text log. Microphone and dictation skipped.');
     // Show the reviewed sample even if the first network request stalls.
     const diagnosis = seedPagerAnalysis();
+    const pagerPrismRevision = prismRevision;
     // reset() aborts this controller on edit, sample change or another analysis.
     analysisSignal = controller.signal;
     analysisSignal.addEventListener('abort', stopDemo, {once:true});
@@ -1920,25 +1936,29 @@ async function runPagerDemo() {
         evaled.value = null;
       }
     }
-    if (live) {
-      try {
-        const prism = await timed('prism', () => requestStep('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang, model:'gemma4'}).then(r => r.json()));
-        showPrismEvidence(prism.value);
-        if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
-        $('prismPlan').value = JSON.stringify(prism.value, null, 2);
-      } catch (error) {
-        signal.throwIfAborted();
-        if (error?.name === 'AbortError') throw error;
-        liveFallbacks += 1;
+    if (pagerPrismRevision === prismRevision) {
+      if (live) {
+        try {
+          const prism = await timed('prism', () => requestStep('/api/prism/diagnose', {log:PAGER_LOG, report:'', lang:demoLang, model:'gemma4'}).then(r => r.json()));
+          if (pagerPrismRevision === prismRevision) showPrismEvidence(prism.value);
+          if (prism.value.routing?.mode === 'fallback') liveFallbacks += 1;
+          if (pagerPrismRevision === prismRevision) $('prismPlan').value = JSON.stringify(prism.value, null, 2);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error?.name === 'AbortError') throw error;
+          liveFallbacks += 1;
+          const plan = localPrism(PAGER_LOG, '');
+          if (pagerPrismRevision === prismRevision) {
+            $('prismPlan').value = JSON.stringify(plan, null, 2);
+            showPrismEvidence(plan);
+          }
+          pulseProduct('prism', null, 'fallback');
+        }
+      } else {
         const plan = localPrism(PAGER_LOG, '');
         $('prismPlan').value = JSON.stringify(plan, null, 2);
         showPrismEvidence(plan);
-        pulseProduct('prism', null, 'fallback');
       }
-    } else {
-      const plan = localPrism(PAGER_LOG, '');
-      $('prismPlan').value = JSON.stringify(plan, null, 2);
-      showPrismEvidence(plan);
     }
     if (live && keyedLive && diagnosis?.kind && diagnosis.kind !== 'unknown') {
       try {
