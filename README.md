@@ -8,7 +8,7 @@ A build fails while you’re on call. CI Readback finds the first matching error
 - Configuration and 11 supported capabilities (check each run for live calls) — [https://actions-nurse-voice.vercel.app/api/status](https://actions-nurse-voice.vercel.app/api/status)
 - In the app, expand **60-Second Judge Check** under the demo controls. The same three steps are listed below.
 - Offline interactive replay: [https://actions-nurse-voice.vercel.app/replay.html](https://actions-nurse-voice.vercel.app/replay.html) or [`replay.html`](replay.html)
-- Demo video: [Watch `demo.mp4` on GitHub](https://github.com/mangeshraut712/actions-nurse-voice/blob/main/demo.mp4)
+- [Watch the submitted 1:48 demo with English captions](https://cdn.jsdelivr.net/gh/mangeshraut712/actions-nurse-voice@a799a242f591fe7fe8812effda9592aa119336f2/judge-video/CI-Readback-Judge-Demo.mp4). The walkthrough uses recorded Sarvam speech and saved local results.
 
 **Try the incident on your phone**
 
@@ -53,11 +53,13 @@ Open [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.verce
 
 | Question | What to check | Source |
 | --- | --- | --- |
-| Who found the failure? | The local parser can find the line even when the receipt shows zero live responses. | [Diagnosis](server.py#L1161) · [Offline checks](checks/verify_offline.py) |
-| Who suggested a reviewer? | Compare the Prism response with the routing source. A suggestion leaves the final decision with a human. | [Routing](server.py#L1914) · [Locale tests](tests/test_prism_locales.py) |
-| Did a hosted voice agent answer? | The public voice loop calls a conversational model. Only the separate Samvaad pilot tests a hosted audio turn. | [Public loop](server.py#L1460) · [Voice pilot](voice_triage.py) |
+| Who found the failure? | The local parser can find the line even when the receipt shows zero live responses. | [Diagnosis](server.py#L1167) · [Offline checks](checks/verify_offline.py) |
+| Who suggested a reviewer? | Compare the Prism response with the routing source. A suggestion leaves the final decision with a human. | [Routing](server.py#L1933) · [Locale tests](tests/test_prism_locales.py) |
+| Did a hosted voice agent answer? | The public voice loop calls a conversational model. Only the separate Samvaad pilot tests a hosted audio turn. | [Public loop](server.py#L1466) · [Voice pilot](voice_triage.py) |
 | Did Cowork perform a handoff? | An inventory response only establishes that the list request succeeded. The optional pilot sends a synthetic incident to a managed agent. | [Inventory](server.py#L614) · [Handoff pilot](managed_handoff.py) |
 | Did the app generate speech? | Look for the speech step separately. A Content Studio voice list contains no generated audio. | [Voice list](server.py#L410) · [Receipt tests](tests/test_run_receipt.py) |
+
+**Did Mayura translate the handoff?** An unchanged handoff can mean CI Readback kept identifiers local or Mayura returned the original prose. The Cowork result tracks whether Mayura responded. Run `python3 -m unittest discover -s tests -p 'test_cowork_attribution.py'` to compare [identifier-only input](tests/test_cowork_attribution.py#L29) with [unchanged translated text](tests/test_cowork_attribution.py#L53). These tests simulate provider replies and require no key.
 
 **Evidence limits.** We verified hosted dashboard text replies. The SDK audio transport test used simulated responses. Neither establishes a deployed audio conversation. [Reproduce the agent checks](AGENT-PILOTS.md) or inspect the [fallback tests](tests/test_pilot_results.py).
 
