@@ -25,3 +25,5 @@ jobs:
         run: node --check public/app.js
       - name: Verify startup during status outages
         run: node checks/startup-status.cjs
+      - name: Check mixed-error notes and handoffs
+        run: node checks/mixed-log.cjs

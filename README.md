@@ -4,6 +4,15 @@ A build fails while you’re on call. CI Readback finds the first matching error
 
 ## Judges start here (60 seconds)
 
+**Try two failures in one log.** Paste these lines and choose **Analyze log**.
+
+```text
+ModuleNotFoundError: No module named 'pandas'
+ENOSPC: No space left on device
+```
+
+The briefing follows line 1. The browser flags disk space on line 2 in the match banner, incident note and Markdown handoff. Reverse the lines to see the Python import flagged instead. Line order alone cannot establish which failure caused the other. The warning uses only the first later error of a different type.
+
 - Live app: [https://actions-nurse-voice.vercel.app/](https://actions-nurse-voice.vercel.app/)
 - Configuration and 11 supported capabilities (check each run for live calls) — [https://actions-nurse-voice.vercel.app/api/status](https://actions-nurse-voice.vercel.app/api/status)
 - In the app, expand **60-Second Judge Check** under the demo controls. The same three steps are listed below.

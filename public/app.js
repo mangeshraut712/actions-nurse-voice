@@ -43,6 +43,20 @@ function diagnoseLocal(log) {
   }
   return {kind: 'unknown', line: null};
 }
+// Only report a different signature on a later line. Never copy its contents.
+function additionalMatch(log, first) {
+  if (!first.line) return '';
+  const lines = log.split(LINE_SPLIT);
+  const labels = {python:'Python import',typescript:'TypeScript export',npm:'npm lockfile',disk:'Disk space'};
+  const others = Object.entries(SIGNATURES).filter(([kind]) => kind !== first.kind);
+  for (let i = first.line; i < lines.length; i++) {
+    const clean = cleanLogLine(lines[i]);
+    for (const [kind, pattern] of others) {
+      if (pattern.test(clean)) return 'Also check: '+labels[kind]+' on line '+(i+1)+'. The first match may be a symptom.';
+    }
+  }
+  return '';
+}
 let speechModel = null;
 const SESSION_MODELS = ['sarvam-prism', 'bulbul:v4-flash', 'sarvam-105b-conversations', 'mayura:v1', 'bulbul:v3', 'saaras:v4', 'sarvam-m'];
 const sessionTelemetry = Object.fromEntries(SESSION_MODELS.map(model => [model, {latency_ms: null, status: 'idle'}]));
@@ -199,7 +213,7 @@ function renderLog(log, data, options) {
   // Direct uploads and pager samples may bypass the empty editor.
   $('prismReport').value = '';
   const briefing = briefingFor(data.kind, log.split(LINE_SPLIT)[data.line-1]);
-  result = {...data, speechKind:briefing.speechKind, scripts:briefing.scripts};
+  result = {...data, additional:additionalMatch(log, data), speechKind:briefing.speechKind, scripts:briefing.scripts};
   currentLog = log;
   $('log').replaceChildren(...log.split(LINE_SPLIT).map((line,i)=>{
     const row = document.createElement('div');
@@ -212,6 +226,7 @@ function renderLog(log, data, options) {
   $('log').hidden = false;
   revealMatch();
   $('match').textContent = result.line?'First match · Line '+result.line:'No recognized error · Include the first failure';
+  if (result.additional) $('match').textContent += ' · '+result.additional;
   buildNote();
   reset(options);
 }
@@ -603,6 +618,7 @@ function buildNote() {
     '',
     '**Diagnosis:** '+result.kind,
     '**Matched evidence:** '+(result.line ? 'Line '+result.line+': '+evidence : evidence),
+    ...(result.additional ? [result.additional] : []),
     '**Briefing language:** '+(copy?.languages[lang] || lang),
     '',
     'Keep package names, file paths and error codes unchanged.'
@@ -1051,7 +1067,8 @@ function clearCoworkExport() {
 }
 function diagnosisHandoffMarkdown() {
   if (coworkExport && coworkExport.log === currentLog && coworkExport.lang === lang && coworkExport.markdown) {
-    return redactHandoff(coworkExport.markdown);
+    const extra = result?.additional ? '\n\n'+result.additional : '';
+    return redactHandoff(coworkExport.markdown + extra);
   }
   if (!result) return '';
   const lines = currentLog.split(LINE_SPLIT);
@@ -1064,6 +1081,7 @@ function diagnosisHandoffMarkdown() {
     '- Language: '+(copy?.languages?.[lang] || lang),
     '- Matched evidence: '+(result.line ? ('Line '+result.line+': '+evidence) : evidence),
     '',
+    ...(result.additional ? [result.additional, ''] : []),
     '## Team handoff',
     $('script')?.textContent || copy?.scripts?.[heading]?.[lang] || '',
     '',
