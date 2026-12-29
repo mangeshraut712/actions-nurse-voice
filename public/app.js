@@ -788,10 +788,17 @@ async function boot() {
   applyUi();
   try {
     let status = null;
+    // A stalled configuration lookup must not block the offline judge demo.
+    const lookup = new AbortController();
+    const deadline = setTimeout(() => lookup.abort(), 3500);
     try {
-      const response = await fetch('/api/status');
+      const response = await fetch('/api/status', {signal:lookup.signal});
       if (response.ok) status = await response.json();
-    } catch {}
+    } catch {
+      // Continue with the bundled status below.
+    } finally {
+      clearTimeout(deadline);
+    }
     if (!status) status = await loadJson(['/status.json', 'status.json', 'public/status.json']);
     const localDocker = location.port === '8787' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
     live = !!status.live && (!!status.keyed || localDocker);

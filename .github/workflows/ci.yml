@@ -23,3 +23,5 @@ jobs:
         run: python checks/verify_offline.py
       - name: Check frontend syntax
         run: node --check public/app.js
+      - name: Verify startup during status outages
+        run: node checks/startup-status.cjs
