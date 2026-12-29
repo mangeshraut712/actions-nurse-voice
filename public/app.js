@@ -129,7 +129,10 @@ function applyUi() {
 let prismRevision = 0;
 function reset(options) {
   clearAgentTurn(options);
-  if (!result) currentLog = '';
+  if (!result) {
+    currentLog = '';
+    $('diagnoseTelemetry').hidden = true;
+  }
   $('prismReport').disabled = !result;
   if (!result) $('prismReport').value = '';
   $('prismPlan').value = '';
@@ -209,10 +212,12 @@ function renderLog(log, data, options) {
   buildNote();
   reset(options);
 }
+let pendingDiagnosis = null;
 async function analyze(log) {
   result = null;
   reset();
   const id = version;
+  pendingDiagnosis = id;
   $('match').textContent = 'Analyzing…';
   try {
     let data;
@@ -232,6 +237,8 @@ async function analyze(log) {
     enableHandoffExport();
   } catch {
     if (version===id) $('match').textContent = live ? 'Could not analyze. Check the local server and log size.' : 'Could not analyze this log.';
+  } finally {
+    if (pendingDiagnosis === id) pendingDiagnosis = null;
   }
 }
 function sample() {
@@ -269,6 +276,12 @@ $('edit').onclick = ()=>{
   $('match').textContent = '';
   $('raw').focus();
 };
+$('raw').addEventListener('input', () => {
+  if (pendingDiagnosis !== version) return;
+  // Abort the old request and invalidate replies already queued for rendering.
+  reset();
+  $('match').textContent = 'Log changed. Analyze again to use the latest text.';
+});
 $('run').onclick = ()=>{
   if (!$('raw').value.trim()) return $('match').textContent = 'Paste a nonempty log first.';
   analyze($('raw').value);

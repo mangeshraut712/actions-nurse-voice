@@ -73,6 +73,33 @@ async function checkReset(browser, width) {
   assert.equal(calls, 3);
   assert.equal(await output.inputValue(), '');
   assert.match(await p.textContent('#prismNotice'), /Report changed/);
+  // The previous diagnosis must not hide an edit made during the request.
+  await p.locator('#edit').press('Enter');
+  const raw = p.locator('#raw');
+  const diagnose = 'http://localhost/api/diagnose';
+  let resume;
+  const paused = new Promise(resolve => {resume=resolve});
+  await p.route(diagnose, async route => {
+    await paused;
+    await route.fulfill({json:{kind:'python',line:1,scripts}});
+  },{times:1});
+  await raw.fill("ModuleNotFoundError: No module named 'httpx'");
+  const started = p.waitForRequest(diagnose);
+  await p.locator('#run').press('Enter');
+  await started;
+  const revised = "ModuleNotFoundError: No module named 'pandas'";
+  await raw.fill(revised);
+  resume();
+  await p.waitForFunction(()=>document.getElementById('match').textContent !== 'Analyzing…');
+  assert.ok(await raw.isVisible(), 'late diagnosis hid the edited log');
+  assert.equal(await raw.inputValue(),revised);
+  assert.ok(await p.locator('#downloadHandoffMd').isDisabled());
+  assert.ok(await p.locator('#diagnoseTelemetry').isHidden());
+  await p.locator('#run').press('Enter');
+  await p.locator('#log .hit').waitFor();
+  assert.match(await p.innerText('#log .hit'), /pandas/);
+  assert.doesNotMatch(await p.innerText('#script'), /httpx/);
+  assert.ok(await p.locator('#downloadHandoffMd').isEnabled());
   assert.deepEqual(errors,[]);
   console.log(width,'report retained across language change, isolated across incidents');
   await p.close();
