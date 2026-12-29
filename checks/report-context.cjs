@@ -100,8 +100,25 @@ async function checkReset(browser, width) {
   assert.match(await p.innerText('#log .hit'), /pandas/);
   assert.doesNotMatch(await p.innerText('#script'), /httpx/);
   assert.ok(await p.locator('#downloadHandoffMd').isEnabled());
+  // The rules and language scripts are already available in the browser.
+  for (const failure of ['network', 'gateway', 'invalid', 'badLine']) {
+    await p.route(diagnose, r => failure === 'network' ? r.abort() :
+      failure === 'badLine' ? r.fulfill({json:{kind:'python',line:999}}) :
+      r.fulfill({status:failure === 'gateway' ? 503 : 200,body:'<html>Unavailable</html>'}), {times:1});
+    await sample('disk');
+    await p.waitForFunction(()=>document.getElementById('match').textContent !== 'Analyzing…');
+    assert.match(await p.innerText('#log .hit'), /ENOSPC|No space left/i);
+    assert.match(await p.innerText('#diagnoseTelemetry'), /local-rules.*OFFLINE/);
+    assert.match(await p.innerText('#match'), /browser/i);
+    assert.ok(await p.locator('#downloadHandoffMd').isEnabled());
+  }
+  await p.route(diagnose, r => r.fulfill({status:400,json:{error:'invalid log'}}),{times:1});
+  await sample('python');
+  await p.waitForFunction(()=>document.getElementById('match').textContent.startsWith('Could not analyze'));
+  assert.ok(await p.locator('#downloadHandoffMd').isDisabled());
+  assert.ok(await p.locator('#log .hit').count() === 0);
   assert.deepEqual(errors,[]);
-  console.log(width,'report retained across language change, isolated across incidents');
+  console.log(width,'report isolation, late edits, offline fallback and input rejection passed');
   await p.close();
 }
 (async()=>{

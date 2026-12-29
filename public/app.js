@@ -175,7 +175,10 @@ function reset(options) {
 async function post(route, body) {
   const res = await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body),signal:controller.signal});
-  if (!res.ok) throw Error((await res.json()).error);
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw Object.assign(Error(detail?.error || 'Request failed'), {status:res.status});
+  }
   return res;
 }
 function revealMatch() {
@@ -218,20 +221,33 @@ async function analyze(log) {
   reset();
   const id = version;
   pendingDiagnosis = id;
+  $('log').replaceChildren();
   $('match').textContent = 'Analyzing…';
   try {
     let data;
     const started = performance.now();
-    if (live) data = await (await post('/api/diagnose',{log, lang})).json();
-    else {
+    if (live) {
+      try {
+        data = await (await post('/api/diagnose',{log, lang})).json().catch(() => null);
+      } catch (error) {
+        if (id !== version || error.name === 'AbortError') return;
+        // Honor input errors. Only recover when the service cannot return a diagnosis.
+        const unavailable = error.status >= 500 || error instanceof TypeError;
+        if (!unavailable) throw error;
+      }
+    }
+    const local = !data || !Object.hasOwn(copy.scripts, data.kind) ||
+      (data.kind === 'unknown' ? data.line !== null :
+        !Number.isInteger(data.line) || data.line < 1 || data.line > log.split(LINE_SPLIT).length);
+    if (local) {
+      if (!log.trim() || log.length > 12000) throw Error('Invalid log size');
       const found = diagnoseLocal(log);
-      data = {kind: found.kind, line: found.line, scripts: copy.scripts[found.kind],
-              model: 'local-rules', latency_ms: 0, mode: 'offline',
-              telemetry: {model: 'local-rules', latency_ms: 0, mode: 'OFFLINE'}};
+      data = {...found, model:'local-rules', mode:'offline'};
     }
     if (data.latency_ms == null) data.latency_ms = Math.round(performance.now() - started);
     if (id !== version) return;
     renderLog(log, data, {keepQuestion:true});
+    if (local && live) $('match').textContent += ' · Server unavailable. Checked in this browser.';
     showTelemetry('diagnoseTelemetry', data, 'local-rules');
 
     enableHandoffExport();
