@@ -31,6 +31,12 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 
 From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, rejects Python socket creation and DNS lookups through an audit hook and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
 
+### What happens to a module name during translation?
+
+Try the sentence `Python could not import pandas.` A short name can also be a word in ordinary prose. CI Readback recognizes the Python error phrase and keeps the module name local while Mayura translates the surrounding text. In `The pandas look rich.`, the same words stay in the prose. For unfamiliar sentence structures, quote the module name or check the original log.
+
+Run `python3 -m unittest discover -s tests -p test_translation_imports.py -v` from the repository root. Six examples across nine Indian target languages check the outgoing text and the reassembled result with a simulated translator. This tests identifier handling. A listening test is still needed to assess pronunciation.
+
 ## 60-Second Judge Check
 
 [Try the two local agent pilots](AGENT-PILOTS.md) or open **Compare 3 agent draft tests** in the app. The examples are offline excerpts. Hosted text tests are separate from the public run receipt.

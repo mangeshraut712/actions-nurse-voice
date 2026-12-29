@@ -214,7 +214,21 @@ PLACEHOLDER_LEAK = re.compile(
 )
 
 REDACTION_MARKER = re.compile(r"\[(?:REDACTED|redacted)\]")
-HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern)
+# Limit bare words such as "rich" to explicit Python diagnostics. Match the
+# separating space but keep it in the prose so the original spacing survives.
+# Require a clause boundary to avoid treating "the" in "cannot import the
+# required library" or "name" in "cannot import name 'x'" as a package.
+IMPORT_TOKEN = (
+    r"(?i:(?<=\bno module named)|(?<=\bpython could not import)"
+    r"|(?<=\bpython cannot import)|(?<=\bpython couldn't find the module))"
+    r"[ \t]+(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+    # A closing parenthesis is literal punctuation in a parenthesized error.
+    r"(?=[ \t]*"
+    r"(?:$|[\r\n,;:!?]|\)|\.(?!\S))"
+    r")"
+)
+MODULE_PUNCTUATION = re.compile(r"[ \t]*[.,;:!?)]+")
+HOLD_TOKEN = re.compile(REDACTION_MARKER.pattern + r"|" + TECH_TOKEN.pattern + r"|" + IMPORT_TOKEN)
 
 
 def protect_tokens(text):
@@ -241,15 +255,28 @@ def _split_held(text, pattern):
     parts = []
     held = []
     last = 0
+    after_module = False
+
+    def append_prose(chunk):
+        # A translator can drop leading punctuation and join a module name
+        # to the next sentence. Only split inside prose, never inside a path.
+        if after_module:
+            boundary = MODULE_PUNCTUATION.match(chunk)
+            if boundary:
+                parts.append(("text", boundary.group()))
+                chunk = chunk[boundary.end():]
+        if chunk:
+            parts.append(("text", chunk))
+
     for match in pattern.finditer(text):
-        if match.start() > last:
-            parts.append(("text", text[last:match.start()]))
-        token = match.group(0)
+        start = match.start(match.lastgroup or 0)
+        append_prose(text[last:start])
+        token = match.group(match.lastgroup or 0)
         held.append(token)
         parts.append(("id", token))
         last = match.end()
-    if last < len(text):
-        parts.append(("text", text[last:]))
+        after_module = match.lastgroup == "module"
+    append_prose(text[last:])
     if not parts:
         parts.append(("text", text))
     return parts, held
