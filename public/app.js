@@ -172,9 +172,9 @@ function reset(options) {
   else if (!live) message(recordedClip() ? 'Press play for the recorded Sarvam replay' : 'Static demo · read the briefing below');
   else message('Press play to generate voice');
 }
-async function post(route, body) {
+async function post(route, body, signal = controller.signal) {
   const res = await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(body),signal:controller.signal});
+    body:JSON.stringify(body),signal});
   if (!res.ok) {
     const detail = await res.json().catch(() => null);
     throw Object.assign(Error(detail?.error || 'Request failed'), {status:res.status});
@@ -227,13 +227,22 @@ async function analyze(log) {
     let data;
     const started = performance.now();
     if (live) {
+      // Bound only this rule lookup. Speech and other steps have separate lifetimes.
+      const parent = controller.signal;
+      const lookup = new AbortController();
+      const cancel = () => lookup.abort();
+      parent.addEventListener('abort', cancel, {once:true});
+      const deadline = setTimeout(cancel, 3500);
       try {
-        data = await (await post('/api/diagnose',{log, lang})).json().catch(() => null);
+        data = await (await post('/api/diagnose',{log, lang},lookup.signal)).json().catch(() => null);
       } catch (error) {
-        if (id !== version || error.name === 'AbortError') return;
-        // Honor input errors. Only recover when the service cannot return a diagnosis.
-        const unavailable = error.status >= 500 || error instanceof TypeError;
-        if (!unavailable) throw error;
+        if (id !== version || parent.aborted) return;
+        // A rejected log must not be accepted locally, even if the error body stalled.
+        if (error.status && error.status < 500) throw error;
+        if (!lookup.signal.aborted && !(error.status >= 500 || error instanceof TypeError)) throw error;
+      } finally {
+        clearTimeout(deadline);
+        parent.removeEventListener('abort', cancel);
       }
     }
     const local = !data || !Object.hasOwn(copy.scripts, data.kind) ||

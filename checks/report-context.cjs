@@ -112,6 +112,22 @@ async function checkReset(browser, width) {
     assert.match(await p.innerText('#match'), /browser/i);
     assert.ok(await p.locator('#downloadHandoffMd').isEnabled());
   }
+  // Hold the HTTP reply beyond the browser's diagnosis deadline.
+  let releaseStall;
+  const stall = new Promise(resolve => {releaseStall=resolve});
+  await p.route(diagnose, async r => {
+    await stall;
+    await r.fulfill({json:{kind:'python',line:1,scripts}});
+  },{times:1});
+  const stalled = p.waitForRequest(diagnose);
+  await sample('typescript');
+  await stalled;
+  try {
+    await p.waitForFunction(()=>document.getElementById('match').textContent.includes('browser'),null,{timeout:5500});
+    assert.match(await p.innerText('#log .hit'), /TS2305/);
+    assert.match(await p.innerText('#diagnoseTelemetry'), /OFFLINE/);
+    assert.ok(await p.locator('#downloadHandoffMd').isEnabled());
+  } finally { releaseStall(); }
   await p.route(diagnose, r => r.fulfill({status:400,json:{error:'invalid log'}}),{times:1});
   await sample('python');
   await p.waitForFunction(()=>document.getElementById('match').textContent.startsWith('Could not analyze'));
