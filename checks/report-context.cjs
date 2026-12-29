@@ -76,6 +76,21 @@ async function checkReset(browser, width) {
   // The previous diagnosis must not hide an edit made during the request.
   await p.locator('#edit').press('Enter');
   const raw = p.locator('#raw');
+  const paste = text => raw.evaluate((el,text)=>{
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    return el.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}));
+  },text);
+  await raw.fill('keep');
+  await raw.evaluate(el=>el.select());
+  assert.equal(await paste('x'.repeat(11999)+'\r\n'),true);
+  assert.equal(await paste('x'.repeat(12001)),false);
+  assert.equal(await raw.inputValue(),'keep');
+  assert.match(await p.innerText('#match'),/12,000/);
+  assert.ok(await p.locator('#run').isDisabled());
+  await raw.fill('edited');
+  assert.ok(await p.locator('#run').isEnabled());
+  assert.equal(await paste('x'.repeat(12000)),false);
   const diagnose = 'http://localhost/api/diagnose';
   let resume;
   const paused = new Promise(resolve => {resume=resolve});

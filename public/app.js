@@ -288,6 +288,7 @@ function sample() {
   markSampleChip($('sample').value);
   $('edit').textContent = copy?.ui[lang].pasteLog || 'Paste log';
   $('raw').value = '';
+  $('run').disabled = false;
   analyze(samples[$('sample').value].join('\n'));
 }
 $('sample').onchange = sample;
@@ -316,7 +317,23 @@ $('edit').onclick = ()=>{
   $('match').textContent = '';
   $('raw').focus();
 };
+// Native maxlength silently discards the tail, which may contain the failure.
+$('raw').addEventListener('paste', event => {
+  const raw = event.currentTarget;
+  const text = event.clipboardData?.getData('text/plain');
+  if (!text) return;
+  const retained = raw.value.length - (raw.selectionEnd - raw.selectionStart);
+  if (retained + text.replace(/\r\n?/g, '\n').length <= raw.maxLength) return;
+  event.preventDefault();
+  if (pendingDiagnosis === version) reset();
+  $('run').disabled = true;
+  $('match').textContent = 'Paste skipped. Your text is unchanged. Edit it or paste a shorter excerpt around the failure (12,000 characters maximum).';
+});
 $('raw').addEventListener('input', () => {
+  if ($('run').disabled) {
+    $('run').disabled = false;
+    $('match').textContent = '';
+  }
   if (pendingDiagnosis !== version) return;
   // Abort the old request and invalidate replies already queued for rendering.
   reset();
