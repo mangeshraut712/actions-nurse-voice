@@ -31,6 +31,8 @@ This is an AI-assisted build for the Sarvam Year-End Hackathon, Beta Testers tra
 
 From the checkout, run `python3 checks/verify_offline.py`. The script ignores configured credentials, rejects Python socket creation and DNS lookups through an audit hook and exercises the same Python handlers the app uses. Follow a synthetic failure from line 2 through the Hindi readback, manual review and Markdown handoff. The check also compares all ten regional codes with their reviewed scripts and runs the offline stress probes. Live model quality and speech require a separate listening test.
 
+For a local HTTP and audio check, install FFmpeg (including ffprobe) and run `python3 checks/offline.py`. It decodes six recorded MP3 clips, checks five synthetic logs over loopback and verifies the keyless speech fallback.
+
 ### What happens to a module name during translation?
 
 Try the sentence `Python could not import pandas.` A short name can also be a word in ordinary prose. CI Readback recognizes the Python error phrase and keeps the module name local while Mayura translates the surrounding text. In `The pandas look rich.`, the same words stay in the prose. For unfamiliar sentence structures, quote the module name or check the original log.

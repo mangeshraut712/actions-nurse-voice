@@ -5,4 +5,5 @@ COPY server.py rules.py copybook.py indic.py triage.py ACTIONS-NURSE-LICENSE rep
 COPY evals/ evals/
 COPY public/ public/
 COPY tests/ tests/
+COPY checks/offline.py checks/offline.py
 CMD ["python","server.py"]

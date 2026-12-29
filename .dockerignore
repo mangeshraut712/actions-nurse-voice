@@ -10,3 +10,4 @@
 !public/replay.html
 !tests/
 !evals/
+!checks/offline.py
